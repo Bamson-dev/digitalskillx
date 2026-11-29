@@ -3,6 +3,7 @@
 import { getAdminSupabase } from "@/lib/admin-supabase";
 import { requireAdmin } from "@/lib/auth";
 import { sendEmail } from "@/lib/email";
+import { sendAnnouncementEmails } from "@/lib/announcements/send";
 import { emailTemplates } from "@/lib/email/templates";
 import { notifyMany } from "@/lib/notifications";
 import { logAudit } from "@/lib/audit";
@@ -46,12 +47,19 @@ export async function sendAnnouncement(
     }
 
     const tpl = emailTemplates.announcement({ subject, body });
-    const emailResults = await Promise.allSettled(
-      recipients.map((recipient) =>
-        sendEmail({ to: recipient.email, subject: tpl.subject, html: tpl.html }),
-      ),
+    // Paced, acceptance-counted sending (see lib/announcements/send.ts):
+    // sequential sends under Resend's 10 requests/second limit, rate-limit
+    // retries with backoff, and a recipient counts as emailed only when the
+    // provider actually accepted the message.
+    const emailSummary = await sendAnnouncementEmails(
+      {
+        recipients,
+        subject: tpl.subject,
+        html: tpl.html,
+        keySeed: audience === "courses" ? `courses:${courseIds.join(",")}` : "all",
+      },
+      { send: sendEmail },
     );
-    const emailsSent = emailResults.filter((result) => result.status === "fulfilled").length;
 
     const preview = stripHtmlPreview(body);
     const linkUrl =
@@ -74,7 +82,14 @@ export async function sendAnnouncement(
         audience,
         courseIds: audience === "courses" ? courseIds : [],
         recipientCount: recipients.length,
-        emailsSent,
+        emailsAccepted: emailSummary.accepted,
+        emailsFailed: emailSummary.failed.length,
+        emailsSkipped: emailSummary.skipped.length,
+        emailFailures: emailSummary.failed.map((failure) => ({
+          email: failure.email,
+          error: failure.error,
+          attempts: failure.attempts,
+        })),
       },
     });
 
@@ -83,8 +98,14 @@ export async function sendAnnouncement(
         ? "all students"
         : `${courseIds.length} course${courseIds.length === 1 ? "" : "s"}`;
 
+    const emailReport = [
+      `${emailSummary.accepted} email(s) accepted`,
+      ...(emailSummary.failed.length > 0 ? [`${emailSummary.failed.length} failed`] : []),
+      ...(emailSummary.skipped.length > 0 ? [`${emailSummary.skipped.length} skipped`] : []),
+    ].join(", ");
+
     return {
-      message: `Announcement delivered to ${recipients.length} student(s) (${audienceLabel}). ${emailsSent} email(s) sent. Students will also see it on their dashboard.`,
+      message: `Announcement delivered to ${recipients.length} student(s) (${audienceLabel}). Email: ${emailReport}. Students will also see it on their dashboard.`,
     };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Could not send announcement." };
