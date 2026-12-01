@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Linkedin, ExternalLink } from "lucide-react";
+import { ArrowLeft, Download, Linkedin, ExternalLink } from "lucide-react";
 import { requireStudent } from "@/lib/auth";
 import { getStudentCertificateById } from "@/lib/student-certificates";
 import { CertificateView } from "@/components/certificate-view";
 import { CertificateShareButton } from "@/components/certificate-share-button";
+import { CopyVerifyLinkButton } from "@/components/certificates/copy-verify-link-button";
 import { PrintButton } from "@/components/print-button";
-import { DEFAULT_CERTIFICATE_TEMPLATE_KEY, normalizeCertificateTemplateKey } from "@/lib/certificate-templates";
 import { qrDataUrl } from "@/lib/qr";
 import { ORG, siteUrl } from "@/lib/org";
 
@@ -27,13 +27,22 @@ export default async function CertificateDetailPage({ params }: { params: { id: 
   )}`;
 
   return (
-    <div className="space-y-5 print:space-y-0">
+    <div className="cert-print-page space-y-5 print:space-y-0">
       <div className="flex items-center justify-between print:hidden">
         <Link href="/certificates" className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
           <ArrowLeft className="h-4 w-4" /> All certificates
         </Link>
         <div className="flex flex-wrap gap-2">
+          {cert.isValid ? (
+            <a
+              href={`/api/certificates/${cert.id}/pdf`}
+              className="inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white"
+            >
+              <Download className="h-4 w-4" /> Download PDF
+            </a>
+          ) : null}
           <PrintButton />
+          <CopyVerifyLinkButton verifyUrl={verifyUrl} />
           <CertificateShareButton
             verifyUrl={verifyUrl}
             courseTitle={cert.courseTitle}
@@ -58,6 +67,13 @@ export default async function CertificateDetailPage({ params }: { params: { id: 
         </div>
       </div>
 
+      {!cert.isValid ? (
+        <p className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 print:hidden">
+          This certificate has been revoked and is no longer valid. Its public verification page
+          shows the revoked status.
+        </p>
+      ) : null}
+
       <CertificateView
         studentName={cert.recipientName}
         courseName={cert.courseTitle}
@@ -66,9 +82,7 @@ export default async function CertificateDetailPage({ params }: { params: { id: 
         certificateNumber={cert.certificateNumber}
         qrDataUrl={qr}
         kind={cert.kind}
-        templateKey={
-          normalizeCertificateTemplateKey(cert.templateKey) ?? DEFAULT_CERTIFICATE_TEMPLATE_KEY
-        }
+        verifyUrl={verifyUrl}
       />
     </div>
   );

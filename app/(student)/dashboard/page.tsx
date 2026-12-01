@@ -15,7 +15,7 @@ import { resumeLessonPath } from "@/lib/system-email-triggers";
 import { recommendCourses } from "@/lib/recommendations";
 import { DashboardCompanionWelcome } from "@/components/student/dashboard-companion-welcome";
 import { fetchVisibleStudentAnnouncements } from "@/lib/platform-announcements";
-import { toPercent } from "@/lib/utils";
+import { formatDate, toPercent } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -267,6 +267,8 @@ export default async function StudentDashboardPage() {
                     <p className="mt-0.5 truncate text-xs text-neutral-500">
                       {cert.recipientName}
                       {cert.certificateNumber ? ` · #${cert.certificateNumber}` : null}
+                      {` · Issued ${formatDate(cert.issuedAt)}`}
+                      {cert.isValid ? "" : " · Revoked"}
                     </p>
                   </div>
                   <ArrowRight className="h-4 w-4 shrink-0 text-neutral-400" />

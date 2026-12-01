@@ -1,10 +1,10 @@
-import {
-  DEFAULT_CERTIFICATE_TEMPLATE_KEY,
-  type CertificateTemplateKey,
-} from "@/lib/certificate-templates";
-import { CertificateRenderer } from "@/components/certificates/certificate-renderer";
+import { CertificateDocument } from "@/components/certificates/certificate-document";
 
-/** Printable certificate layout shared by the student view and browser PDF print. */
+/**
+ * The student's certificate — the formal A4-landscape document
+ * (components/certificates/certificate-document.tsx), rendering the shared
+ * design model (lib/certificate-design.ts) that the PDF renderer uses.
+ */
 export function CertificateView({
   studentName,
   courseName,
@@ -12,8 +12,9 @@ export function CertificateView({
   issuedAt,
   certificateNumber,
   qrDataUrl,
-  templateKey = DEFAULT_CERTIFICATE_TEMPLATE_KEY,
   kind = "course",
+  verifyUrl,
+  creatorName,
 }: {
   studentName: string;
   courseName: string;
@@ -21,12 +22,12 @@ export function CertificateView({
   issuedAt: string;
   certificateNumber: string;
   qrDataUrl: string;
-  templateKey?: CertificateTemplateKey | null;
   kind?: "course" | "learning_path";
+  verifyUrl?: string;
+  creatorName?: string | null;
 }) {
   return (
-    <CertificateRenderer
-      templateKey={templateKey}
+    <CertificateDocument
       rootId="certificate"
       studentName={studentName}
       courseName={courseName}
@@ -36,6 +37,8 @@ export function CertificateView({
       qrDataUrl={qrDataUrl}
       organizationName="DigitalSkillX"
       kind={kind}
+      verifyUrl={verifyUrl}
+      creatorName={creatorName}
     />
   );
 }

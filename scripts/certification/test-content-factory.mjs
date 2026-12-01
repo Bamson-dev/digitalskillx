@@ -2812,11 +2812,16 @@ console.log("\nAll Content Factory Phase 1 + Stage 1–7 offline checks passed."
 
 {
   const verify = read("app/verify/[number]/page.tsx");
+  const verifyCore = read("lib/certificate-verify-core.ts");
   assert.match(verify, /Valid certificate/);
   assert.match(verify, /CertificateShareButton/);
   assert.match(verify, /canonical/);
   assert.match(verify, /robots: \{ index: false/);
-  assert.match(verify, /learning_path:learning_paths/);
+  // Since the 2026-12-01 certificate repair the lookup lives in the
+  // plain-query core (no embedded PostgREST joins); learning-path
+  // certificates still resolve, via a sequential learning_paths query.
+  assert.match(verify, /loadCertificateByNumber/);
+  assert.match(verifyCore, /learning_paths/);
   assert.doesNotMatch(verify, /profiles\.email|student_id/);
   console.log("PASS: S8-11–13 verification + sharing + private field protection");
 }

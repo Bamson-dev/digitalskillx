@@ -4,13 +4,16 @@ import { secureLog } from "@/lib/secure-log";
 import { verifySvixSignature } from "@/lib/payment-recovery/svix";
 import { buildRecoveryDeps } from "@/lib/payment-recovery/server";
 import { handleResendEvent } from "@/lib/payment-recovery/engine";
+import { buildPurchaseEmailDeps } from "@/lib/purchase-email/server";
+import { applyResendDeliveryEvent } from "@/lib/purchase-email/engine";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
  * Resend delivery webhook (Svix-signed). Records delivery, bounce, complaint and
- * suppression events for payment recovery emails. Secret: RESEND_WEBHOOK_SECRET.
+ * suppression events for payment recovery emails and for monitored purchase
+ * emails (lib/purchase-email). Secret: RESEND_WEBHOOK_SECRET.
  */
 export async function POST(request: NextRequest) {
   await bootstrapRuntimeSecrets();
@@ -51,7 +54,19 @@ export async function POST(request: NextRequest) {
   }
   try {
     const result = await handleResendEvent(db, deps, evt as Parameters<typeof handleResendEvent>[2]);
-    return NextResponse.json({ received: true, handled: result.handled });
+    // Purchase email deliveries are matched by Resend message id in their own
+    // table; an event belongs to at most one of the two systems.
+    let purchaseHandled = false;
+    if (!result.handled) {
+      const purchase = await buildPurchaseEmailDeps();
+      const applied = await applyResendDeliveryEvent(
+        purchase.db,
+        purchase.deps,
+        evt as Parameters<typeof applyResendDeliveryEvent>[2],
+      );
+      purchaseHandled = applied.handled;
+    }
+    return NextResponse.json({ received: true, handled: result.handled || purchaseHandled });
   } catch (err) {
     // Let Resend retry: forget the id so the retry is not treated as a duplicate.
     await db.from("payment_recovery_webhook_events").delete().eq("id", String(id));

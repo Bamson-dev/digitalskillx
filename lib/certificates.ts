@@ -7,25 +7,15 @@ import {
 import { notify } from "@/lib/notifications";
 import { sendCertificateIssuedEmail } from "@/lib/system-email-triggers";
 import { resolveCertificateTemplateKey } from "@/lib/certificate-template-resolve";
+import {
+  certificateRecipientName,
+  issueCertificateCore,
+  type CertDb,
+  type IssueCertificateDeps,
+} from "@/lib/certificates-core";
 import type { Certificate } from "@/types/database";
 
-/** Generate a unique, human-readable certificate number, e.g. PDG-7F3A9C2B. */
-export function generateCertificateNumber() {
-  const rand = Math.random().toString(36).toUpperCase().slice(2, 10);
-  return `PDG-${rand}`;
-}
-
-export function certificateRecipientName(params: {
-  recipientName?: string | null;
-  profileFullName?: string | null;
-  email?: string | null;
-}) {
-  const fromCert = params.recipientName?.trim();
-  if (fromCert) return fromCert;
-  const fromProfile = params.profileFullName?.trim();
-  if (fromProfile) return fromProfile;
-  return params.email?.split("@")[0] ?? "Student";
-}
+export { generateCertificateNumber, certificateRecipientName } from "@/lib/certificates-core";
 
 async function emailCertificate(params: {
   studentId: string;
@@ -36,6 +26,7 @@ async function emailCertificate(params: {
   email: string;
   courseTitle: string;
   issuedAt: string;
+  completedAt?: string | null;
 }) {
   return sendCertificateIssuedEmail({
     studentId: params.studentId,
@@ -46,12 +37,35 @@ async function emailCertificate(params: {
     email: params.email,
     courseTitle: params.courseTitle,
     issuedAt: params.issuedAt,
+    completedAt: params.completedAt,
   });
+}
+
+function buildIssueDeps(): IssueCertificateDeps {
+  return {
+    resolveCanonicalStudentId: async (db, params) =>
+      resolveCanonicalStudentId(db as never, params),
+    reconcileOrphanCertificates: async (db, params) => {
+      await reconcileOrphanCertificatesForEmail(db as never, params);
+    },
+    resolveTemplateKey: async (db, courseId) => resolveCertificateTemplateKey(db as never, courseId),
+    notify: async (params) => {
+      await notify({
+        studentId: params.studentId,
+        type: params.type as "certificate_issued",
+        title: params.title,
+        message: params.message,
+        linkUrl: params.linkUrl,
+      });
+    },
+    sendIssuedEmail: async (params) => emailCertificate(params),
+  };
 }
 
 /**
  * Issue a certificate for a student+course (idempotent). Sends email with PDF
  * attachment and in-app notification when sendEmail is true (default).
+ * The logic lives in lib/certificates-core.ts (framework-free, tested).
  */
 export async function issueCertificate(params: {
   studentId: string;
@@ -63,117 +77,8 @@ export async function issueCertificate(params: {
   resendEmail?: boolean;
 }): Promise<Certificate | null> {
   const admin = await createAdminClientAsync();
-
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("full_name, email")
-    .eq("id", params.studentId)
-    .maybeSingle();
-
-  if (!profile?.email) return null;
-
-  const canonicalStudentId = await resolveCanonicalStudentId(admin, {
-    studentId: params.studentId,
-    email: profile.email,
-  });
-  await reconcileOrphanCertificatesForEmail(admin, {
-    authUserId: canonicalStudentId,
-    email: profile.email,
-  });
-
-  const recipientName = certificateRecipientName({
-    recipientName: params.recipientName,
-    profileFullName: profile.full_name,
-    email: profile.email,
-  });
-
-  const { data: existing } = await admin
-    .from("certificates")
-    .select("*")
-    .eq("student_id", canonicalStudentId)
-    .eq("course_id", params.courseId)
-    .maybeSingle();
-
-  const { data: course } = await admin
-    .from("courses")
-    .select("title")
-    .eq("id", params.courseId)
-    .maybeSingle();
-
-  const shouldSendEmail = params.sendEmail !== false;
-  const courseTitle = course?.title ?? "your course";
-
-  if (existing) {
-    const nameOnCert = certificateRecipientName({
-      recipientName: existing.recipient_name ?? params.recipientName,
-      profileFullName: profile.full_name,
-      email: profile.email,
-    });
-
-    if (params.recipientName?.trim() && params.recipientName.trim() !== existing.recipient_name) {
-      await admin
-        .from("certificates")
-        .update({ recipient_name: params.recipientName.trim() })
-        .eq("id", existing.id);
-    } else if (!existing.recipient_name) {
-      await admin.from("certificates").update({ recipient_name: nameOnCert }).eq("id", existing.id);
-    }
-
-    // Idempotent: do not re-email on retries unless explicitly requested.
-    if (shouldSendEmail && params.resendEmail) {
-      await emailCertificate({
-        studentId: canonicalStudentId,
-        courseId: params.courseId,
-        certificateId: existing.id,
-        certificateNumber: existing.certificate_number,
-        recipientName: params.recipientName?.trim() || nameOnCert,
-        email: profile.email,
-        courseTitle,
-        issuedAt: existing.issued_at,
-      });
-    }
-    return existing;
-  }
-
-  const templateKey = await resolveCertificateTemplateKey(admin, params.courseId);
-
-  const { data: cert, error } = await admin
-    .from("certificates")
-    .insert({
-      student_id: canonicalStudentId,
-      course_id: params.courseId,
-      certificate_number: generateCertificateNumber(),
-      completed_at: params.completedAt ?? new Date().toISOString(),
-      is_valid: true,
-      template_key: templateKey,
-      recipient_name: recipientName,
-    })
-    .select("*")
-    .single();
-  if (error || !cert) return null;
-
-  await notify({
-    studentId: canonicalStudentId,
-    type: "certificate_issued",
-    title: "Certificate issued",
-    message: `Your certificate for "${courseTitle}" is ready.`,
-    linkUrl: `/certificates/${cert.id}`,
-  });
-
-  if (shouldSendEmail) {
-    await emailCertificate({
-      studentId: canonicalStudentId,
-      courseId: params.courseId,
-      certificateId: cert.id,
-      certificateNumber: cert.certificate_number,
-      recipientName,
-      email: profile.email,
-      courseTitle,
-      issuedAt: cert.issued_at,
-    });
-  }
-
-  return cert;
+  const cert = await issueCertificateCore(admin as unknown as CertDb, buildIssueDeps(), params);
+  return cert as Certificate | null;
 }
 
 /** Update the printed name on a certificate without resending email. */
@@ -254,6 +159,11 @@ export async function reissueCertificate(params: {
     await admin.from("certificates").update({ recipient_name: recipientName }).eq("id", cert.id);
   }
 
+  const { data: fullCert } = await admin
+    .from("certificates")
+    .select("completed_at")
+    .eq("id", cert.id)
+    .maybeSingle();
   const emailResult = await emailCertificate({
     studentId: cert.student_id,
     courseId: cert.course_id ?? cert.learning_path_id ?? cert.id,
@@ -263,6 +173,7 @@ export async function reissueCertificate(params: {
     email: profile.email,
     courseTitle: subjectTitle,
     issuedAt: cert.issued_at,
+    completedAt: fullCert?.completed_at ?? null,
   });
 
   return { recipientName, emailResult };

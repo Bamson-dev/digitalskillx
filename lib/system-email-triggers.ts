@@ -164,6 +164,9 @@ export async function sendPaystackCourseAccessEmail(params: {
   isNewAccount: boolean;
   password?: string;
   courseId?: string;
+  /** When set, the send is tracked as a logical purchase email delivery. */
+  transactionReference?: string;
+  studentId?: string;
 }) {
   const settings = await getPlatformSettingsAdmin();
   const sender = await getEmailSenderConfig();
@@ -205,6 +208,13 @@ export async function sendPaystackCourseAccessEmail(params: {
       isNewAccount: params.isNewAccount,
       hasPassword: Boolean(params.password),
     },
+    purchase: params.transactionReference
+      ? {
+          transactionReference: params.transactionReference,
+          courseId: params.courseId ?? null,
+          studentId: params.studentId ?? null,
+        }
+      : undefined,
   });
 }
 
@@ -256,6 +266,11 @@ export async function sendPaymentReceiptEmail(params: {
     html: tpl.html,
     replyTo: sender.replyTo,
     payload: { studentId: params.studentId, reference: params.reference },
+    purchase: {
+      transactionReference: params.reference,
+      courseId: params.courseId,
+      studentId: params.studentId,
+    },
   });
 
   if (result.sent) {
@@ -278,10 +293,12 @@ export async function sendCertificateIssuedEmail(params: {
   email: string;
   courseTitle: string;
   issuedAt: string;
+  completedAt?: string | null;
   kind?: "course" | "learning_path";
   creatorName?: string | null;
 }) {
   const { generateCertificatePdfBuffer } = await import("@/lib/certificate-pdf");
+  const { certificatePdfFilename } = await import("@/lib/certificate-design");
 
   const settings = await getPlatformSettingsAdmin();
   const sender = await getEmailSenderConfig();
@@ -305,6 +322,7 @@ export async function sendCertificateIssuedEmail(params: {
     courseTitle: params.courseTitle,
     certificateNumber: params.certificateNumber,
     issuedAt: params.issuedAt,
+    completedAt: params.completedAt,
     verifyUrl,
     kind: params.kind,
     creatorName: params.creatorName,
@@ -318,7 +336,7 @@ export async function sendCertificateIssuedEmail(params: {
     replyTo: sender.replyTo,
     attachments: [
       {
-        filename: `DigitalSkillX-Certificate-${params.certificateNumber}.pdf`,
+        filename: certificatePdfFilename(params.courseTitle),
         content: pdf,
       },
     ],
@@ -326,6 +344,15 @@ export async function sendCertificateIssuedEmail(params: {
       studentId: params.studentId,
       courseId: params.courseId,
       certificateId: params.certificateId,
+    },
+    // Delivery monitoring: one logical record per certificate, keyed
+    // `cert:<certificate_id>` (lib/purchase-email). For learning-path
+    // certificates params.courseId carries the learning path id, which is not
+    // a courses FK — store null there instead.
+    purchase: {
+      transactionReference: `cert:${params.certificateId}`,
+      courseId: params.kind === "learning_path" ? null : params.courseId,
+      studentId: params.studentId,
     },
   });
 }
@@ -366,6 +393,7 @@ export async function sendCourseCompletionCertificateEmail(params: {
     courseTitle: course.title,
     certificateNumber: params.certificateNumber,
     certificateUrl: `${baseUrl}/certificates/${params.certificateId}`,
+    verifyUrl: `${baseUrl}/verify/${params.certificateNumber}`,
     supportEmail: sender.replyTo ?? sender.fromAddress,
     brandColor: settings.primary_color,
   });
@@ -380,6 +408,11 @@ export async function sendCourseCompletionCertificateEmail(params: {
       studentId: params.studentId,
       courseId: params.courseId,
       certificateId: params.certificateId,
+    },
+    purchase: {
+      transactionReference: `cert:${params.certificateId}`,
+      courseId: params.courseId,
+      studentId: params.studentId,
     },
   });
 

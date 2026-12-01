@@ -1,5 +1,5 @@
 {
-  "description": "Coolify scheduled task plan derived from vercel.json. Payment recovery runs inside the application container on a five-minute schedule and does not require a separate Coolify task.",
+  "description": "Coolify scheduled task plan derived from vercel.json. Payment recovery runs inside the application container on a five-minute schedule and does not require a separate Coolify task. Purchase email monitoring likewise runs inside the application container on a thirty-minute schedule (scripts/purchase-email-scheduler.mjs) and does not require a separate Coolify task.",
   "command_template": "curl -fsS -m 300 -H \"Authorization: Bearer $CRON_SECRET\" http://localhost:3000{path}",
   "tasks": [
     {

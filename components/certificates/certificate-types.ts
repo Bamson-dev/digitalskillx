@@ -11,6 +11,9 @@ export type CertificateRenderData = {
   rootId?: string;
   /** Course certificates keep course wording; path certificates use learning-path wording. */
   kind?: "course" | "learning_path";
+  /** Canonical public verification URL (printed on the certificate; the QR encodes it). */
+  verifyUrl?: string;
+  creatorName?: string | null;
 };
 
 export type CertificateTemplateProps = CertificateRenderData & {

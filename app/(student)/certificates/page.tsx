@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Award } from "lucide-react";
+import { Award, Clock, Download } from "lucide-react";
 import { requireStudent } from "@/lib/auth";
-import { getStudentCertificates } from "@/lib/student-certificates";
+import { getStudentCertificates, getStudentPendingCertificates } from "@/lib/student-certificates";
 import { Card } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
@@ -16,6 +16,7 @@ export const metadata: Metadata = { title: "Certificates" };
 export default async function CertificatesPage() {
   const profile = await requireStudent();
   const certificates = await getStudentCertificates(profile.id);
+  const pending = await getStudentPendingCertificates(profile.id).catch(() => []);
 
   let nextStepHref: string | null = null;
   let nextStepTitle: string | null = null;
@@ -66,31 +67,65 @@ export default async function CertificatesPage() {
         </p>
       </div>
 
+      {pending.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {pending.map((p) => (
+            <Card key={p.courseId} className="flex items-center gap-4">
+              <div className="rounded-lg bg-amber-50 p-3 text-amber-600">
+                <Clock className="h-6 w-6" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="truncate font-semibold">{p.courseTitle}</h3>
+                <p className="text-sm text-neutral-700">Certificate pending</p>
+                <p className="text-xs text-muted">
+                  You completed this course on {formatDate(p.completedAt)}. Your certificate is
+                  being prepared and will appear here.
+                </p>
+              </div>
+            </Card>
+          ))}
+        </div>
+      ) : null}
+
       {certificates.length === 0 ? (
-        <Card className="space-y-3 p-6 text-center text-sm text-muted">
-          <p>No certificates yet. Complete a course to earn one.</p>
-          <Link href="/courses" className="inline-flex font-semibold text-brand hover:underline">
-            Go to my courses
-          </Link>
-        </Card>
+        pending.length === 0 ? (
+          <Card className="space-y-3 p-6 text-center text-sm text-muted">
+            <p>No certificates yet. Complete a course to earn one.</p>
+            <Link href="/courses" className="inline-flex font-semibold text-brand hover:underline">
+              Go to my courses
+            </Link>
+          </Card>
+        ) : null
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {certificates.map((c) => (
-              <Link key={c.id} href={`/certificates/${c.id}`}>
-                <Card className="flex items-center gap-4 transition-shadow hover:shadow-md">
-                  <div className="rounded-lg bg-brand-50 p-3 text-brand">
-                    <Award className="h-6 w-6" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="truncate font-semibold">{c.courseTitle ?? "Course"}</h3>
-                    <p className="truncate text-sm text-neutral-700">{c.recipientName}</p>
-                    <p className="text-xs text-muted">
-                      #{c.certificateNumber} · Issued {formatDate(c.issuedAt)}
-                    </p>
-                  </div>
-                </Card>
-              </Link>
+              <Card key={c.id} className="flex items-center gap-4 transition-shadow hover:shadow-md">
+                <div className="rounded-lg bg-brand-50 p-3 text-brand">
+                  <Award className="h-6 w-6" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate font-semibold">{c.courseTitle ?? "Course"}</h3>
+                  <p className="truncate text-sm text-neutral-700">{c.recipientName}</p>
+                  <p className="text-xs text-muted">
+                    #{c.certificateNumber} · Issued {formatDate(c.issuedAt)} ·{" "}
+                    {c.isValid ? "Valid" : "Revoked"}
+                  </p>
+                  <p className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
+                    <Link href={`/certificates/${c.id}`} className="text-brand hover:underline">
+                      View certificate
+                    </Link>
+                    {c.isValid ? (
+                      <a
+                        href={`/api/certificates/${c.id}/pdf`}
+                        className="inline-flex items-center gap-1 text-brand hover:underline"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download PDF
+                      </a>
+                    ) : null}
+                  </p>
+                </div>
+              </Card>
             ))}
           </div>
           {nextStepHref ? (

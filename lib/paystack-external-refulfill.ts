@@ -175,46 +175,66 @@ export async function backfillRecentAiAppPayments(params?: {
   perPage?: number;
   limit?: number;
   forceEmail?: boolean;
+  /** Total successful transactions to scan across pages (default 500). */
+  maxScan?: number;
 }) {
   const admin = await createAdminClientAsync();
   const secret = await getPaystackSecretKey(admin);
   const perPage = Math.min(Math.max(params?.perPage ?? 50, 1), 100);
   const limit = Math.min(Math.max(params?.limit ?? 10, 1), 25);
+  const maxScan = Math.min(Math.max(params?.maxScan ?? 500, perPage), 1000);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  let json: { status?: boolean; data?: PaystackListRow[]; message?: string };
-  try {
-    const res = await fetch(
-      `https://api.paystack.co/transaction?status=success&perPage=${perPage}`,
-      {
-        headers: { Authorization: `Bearer ${secret}` },
-        signal: controller.signal,
-        cache: "no-store",
-      },
-    );
-    json = (await res.json()) as {
-      status?: boolean;
-      data?: PaystackListRow[];
-      message?: string;
-    };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Paystack list timed out.",
-      status: 504,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  // Paginate the successful-transaction list instead of only reading the
+  // first page: on busy days (or after an outage) a payment older than the
+  // first 50 successes still has to be findable. Deduped by reference.
+  const scannedRows: PaystackListRow[] = [];
+  const seenRefs = new Set<string>();
+  const maxPages = Math.ceil(maxScan / perPage);
+  for (let page = 1; page <= maxPages; page += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    let json: { status?: boolean; data?: PaystackListRow[]; message?: string };
+    try {
+      const res = await fetch(
+        `https://api.paystack.co/transaction?status=success&perPage=${perPage}&page=${page}`,
+        {
+          headers: { Authorization: `Bearer ${secret}` },
+          signal: controller.signal,
+          cache: "no-store",
+        },
+      );
+      json = (await res.json()) as {
+        status?: boolean;
+        data?: PaystackListRow[];
+        message?: string;
+      };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : "Paystack list timed out.",
+        status: 504,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
 
-  if (!json.status || !Array.isArray(json.data)) {
-    return {
-      ok: false as const,
-      error: json.message ?? "Could not list Paystack transactions.",
-      status: 502,
-    };
+    if (!json.status || !Array.isArray(json.data)) {
+      return {
+        ok: false as const,
+        error: json.message ?? "Could not list Paystack transactions.",
+        status: 502,
+      };
+    }
+
+    for (const row of json.data) {
+      const ref = String(row.reference ?? "");
+      if (ref && seenRefs.has(ref)) continue;
+      if (ref) seenRefs.add(ref);
+      scannedRows.push(row);
+    }
+    if (json.data.length < perPage || scannedRows.length >= maxScan) break;
   }
+  const json = { status: true, data: scannedRows.slice(0, maxScan) };
 
   const matching = json.data.filter(
     (row) =>

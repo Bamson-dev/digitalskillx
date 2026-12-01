@@ -277,8 +277,10 @@ async function main() {
   });
 
   let scheduler = null;
+  let purchaseScheduler = null;
   let stopping = false;
   let restartScheduled = false;
+  let purchaseRestartScheduled = false;
 
   const stopChild = (child, signal = "SIGTERM") => {
     if (child && child.exitCode === null && child.signalCode === null) child.kill(signal);
@@ -316,6 +318,41 @@ async function main() {
 
   if (recoveryEnabled) startScheduler();
 
+  // Purchase email delivery monitoring runs unconditionally in production:
+  // it is the safety net that keeps a paid student's access email from being
+  // lost silently. The scheduler itself no-ops without DATABASE_URL/CRON_SECRET.
+  const startPurchaseScheduler = () => {
+    if (stopping || app.exitCode !== null || app.signalCode !== null) return;
+    purchaseScheduler = spawn(process.execPath, [join(root, "scripts/purchase-email-scheduler.mjs")], {
+      cwd: root,
+      env: process.env,
+      stdio: "inherit",
+    });
+
+    const schedulePurchaseRestart = () => {
+      if (stopping || purchaseRestartScheduled || app.exitCode !== null || app.signalCode !== null) return;
+      purchaseRestartScheduled = true;
+      console.error("[digitalskillx] Purchase email scheduler stopped; restarting it in 10 seconds");
+      setTimeout(() => {
+        purchaseRestartScheduled = false;
+        startPurchaseScheduler();
+      }, 10_000).unref();
+    };
+
+    purchaseScheduler.on("error", (err) => {
+      console.error("[digitalskillx] Could not start purchase email scheduler:", err.message);
+      schedulePurchaseRestart();
+    });
+    purchaseScheduler.on("exit", (code) => {
+      if (!stopping && app.exitCode === null && app.signalCode === null) {
+        console.error("[digitalskillx] Purchase email scheduler exited with code " + (code ?? "unknown"));
+        schedulePurchaseRestart();
+      }
+    });
+  };
+
+  if (process.env.NODE_ENV === "production") startPurchaseScheduler();
+
   const finish = (code, signal) => {
     stopping = true;
     if (signal) {
@@ -327,6 +364,7 @@ async function main() {
   };
 
   app.on("exit", (code, signal) => {
+    stopChild(purchaseScheduler);
     if (scheduler && scheduler.exitCode === null && scheduler.signalCode === null) {
       stopChild(scheduler);
       scheduler.once("exit", () => finish(code, signal));
@@ -340,6 +378,7 @@ async function main() {
     process.on(signal, () => {
       stopping = true;
       stopChild(scheduler, signal);
+      stopChild(purchaseScheduler, signal);
       stopChild(app, signal);
     });
   }

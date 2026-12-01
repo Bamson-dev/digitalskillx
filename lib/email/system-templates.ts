@@ -61,7 +61,7 @@ export function courseCompletionCertificateEmail(p: CourseCompletionCertificateE
     ? `This certificate recognizes that you completed the DigitalSkillX learning path <strong>${escapeHtml(p.courseTitle)}</strong>.`
     : `You completed <strong>${escapeHtml(p.courseTitle)}</strong> on DigitalSkillX. Brilliant work!`;
   const verifyLine = p.verifyUrl
-    ? `<p style="margin:8px 0 0;font-size:14px;line-height:1.6;color:#334155;">Verify: <a href="${escapeHtml(p.verifyUrl)}" style="color:#b91c1c;text-decoration:underline;">${escapeHtml(p.verifyUrl)}</a></p>`
+    ? `<p style="margin:12px 0 0;font-size:14px;line-height:1.6;color:#334155;">Verify your certificate: <a href="${escapeHtml(p.verifyUrl)}" style="color:#b91c1c;text-decoration:underline;">${escapeHtml(p.verifyUrl)}</a></p>`
     : "";
   const attribution = isLearningPath
     ? `<p style="margin:0 0 8px;font-size:13px;line-height:1.7;color:#64748b;">Lessons embed original YouTube videos. DigitalSkillX organizes public educational content into a learning path and does not claim a partnership with the creator.</p>`
@@ -80,7 +80,8 @@ export function courseCompletionCertificateEmail(p: CourseCompletionCertificateE
     </div>
     ${attribution}
     <p style="margin:0 0 8px;font-size:14px;line-height:1.7;color:#475569;">
-      View and download your certificate anytime. Share the verification link on LinkedIn or with employers.
+      Use the button below to view and download your certificate anytime. Anyone can confirm it is
+      genuine with the verification link above — share it on LinkedIn or with employers.
     </p>`;
 
   return {
