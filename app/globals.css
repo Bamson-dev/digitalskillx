@@ -72,3 +72,30 @@ body {
 .animate-fade-up {
   animation: fade-up 0.5s ease-out forwards;
 }
+
+/* Certificate printing: one clean A4-landscape page, no app chrome.
+   The certificate detail page wraps its content in .cert-print-page; when
+   printing, everything except #certificate is hidden and the certificate is
+   laid out on a named landscape page. */
+@page certificate-landscape {
+  size: A4 landscape;
+  margin: 0;
+}
+
+@media print {
+  .cert-print-page {
+    visibility: hidden;
+  }
+  .cert-print-page #certificate {
+    visibility: visible;
+    page: certificate-landscape;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  .cert-print-page #certificate * {
+    visibility: visible;
+  }
+}

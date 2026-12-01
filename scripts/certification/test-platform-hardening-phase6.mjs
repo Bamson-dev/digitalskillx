@@ -81,8 +81,12 @@ function ok(label) {
 // --- Certificate idempotent email ---
 {
   const certs = readFileSync(join(root, "lib/certificates.ts"), "utf8");
+  // Issuance logic lives in the framework-free core since the 2026-12-01
+  // certificate repair; the guard expression moved with it (semantics
+  // unchanged: shouldSendEmail === params.sendEmail !== false).
+  const certsCore = readFileSync(join(root, "lib/certificates-core.ts"), "utf8");
   assert.match(certs, /resendEmail/);
-  assert.match(certs, /if \(shouldSendEmail && params\.resendEmail\)/);
+  assert.match(certsCore, /if \(params\.sendEmail !== false && params\.resendEmail\)/);
   ok("certificate retry does not duplicate email by default");
 }
 

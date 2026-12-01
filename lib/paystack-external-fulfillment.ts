@@ -187,6 +187,8 @@ async function sendAccessEmail(params: {
   isNewAccount: boolean;
   password?: string;
   skipMagicLink?: boolean;
+  /** Paystack reference — keys the logical purchase-email delivery record. */
+  reference?: string;
 }) {
   const base = siteUrl();
   const coursePath = `/courses/${params.courseId}`;
@@ -213,6 +215,8 @@ async function sendAccessEmail(params: {
     loginUrl,
     isNewAccount: params.isNewAccount,
     password: params.password,
+    transactionReference: params.reference,
+    studentId: params.studentId,
   });
 }
 
@@ -836,6 +840,7 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
           isNewAccount: Boolean(password),
           password,
           skipMagicLink: true,
+          reference,
         });
         await patchTransactionPaystackData(admin, reference, {
           fulfillment_status: emailResult.sent ? "email_sent" : "email_failed",
@@ -1012,6 +1017,7 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
           Boolean(params.issueLoginPassword) ||
           Boolean(params.verifiedOverride) ||
           Boolean(params.forceEmail),
+        reference,
       });
     } else {
       secureLog("info", "paystack/external", "duplicate_email_skipped", { reference });
