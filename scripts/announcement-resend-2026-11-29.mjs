@@ -11,15 +11,18 @@
  * script.)
  *
  * This script emails ONLY the students who never got the email:
- *   targets = resolveAnnouncementRecipients(Masterclass)
+ *   targets = the ORIGINAL blast audience (the 62 per-student notification
+ *             rows the 2026-11-29 blast created, 08:33 UTC burst)
  *             − addresses Resend already accepted for this subject today
  *             − addresses Resend reports as suppressed
- * Expected: 62 resolved, 10 excluded, 52 targets.
+ * Expected: 62 resolved, 10 excluded, 52 targets. Any other count ABORTS.
  *
- * Recipient resolution replicates lib/announcement-recipients.ts
- * (resolveAnnouncementRecipients, audience "courses") in SQL:
- *   enrollments for the course → distinct student_id → profiles with
- *   role='student', is_suspended=false, non-blank email, deduped by profile.
+ * Recipient resolution is pinned to the blast's own notification records
+ * (public.notifications, type='announcement', this subject, blast window),
+ * then profiles with role='student', is_suspended=false, non-blank email,
+ * deduped by profile. It deliberately does NOT resolve from current
+ * enrollments: students who enrolled after 2026-11-29 were never part of
+ * the blast and must not receive this resend.
  * (That resolver has no separate unsubscribe list: admins are excluded by
  * the role filter, suspended accounts by is_suspended, and synthetic test
  * inboxes — cert+/stress+/…@digitalskillx.com — are skipped exactly as
@@ -192,11 +195,19 @@ async function resolveRecipients(client) {
   }
   const courseId = courses[0].id;
 
-  const { rows: enrollments } = await client.query(
-    `select distinct student_id from public.enrollments where course_id = $1`,
-    [courseId],
+  // Recipients are pinned to the ORIGINAL blast audience: the per-student
+  // notification rows the 2026-11-29 blast itself created (62 rows / 62
+  // students in the 08:33 UTC burst, verified in production). Resolving from
+  // current enrollments would wrongly include students who enrolled after
+  // the blast and were never part of it.
+  const { rows: blastRows } = await client.query(
+    `select distinct student_id from public.notifications
+      where type = 'announcement' and title = $1
+        and created_at >= '2026-11-29T08:30:00Z'
+        and created_at < '2026-11-29T08:40:00Z'`,
+    [SUBJECT],
   );
-  const studentIds = enrollments.map((r) => r.student_id).filter(Boolean);
+  const studentIds = blastRows.map((r) => r.student_id).filter(Boolean);
   if (studentIds.length === 0) return { courseId, recipients: [] };
 
   const { rows: profiles } = await client.query(
@@ -356,7 +367,7 @@ async function main() {
   }
   const { courseId, recipients } = resolved;
   console.log(`[announcement-resend] course: ${COURSE_TITLE} (${courseId})`);
-  console.log(`[announcement-resend] resolved recipients (blast semantics): ${recipients.length} (expected 62)`);
+  console.log(`[announcement-resend] resolved recipients (original blast audience): ${recipients.length} (expected 62)`);
 
   // Mandatory reconciliation — any failure aborts before a single send.
   let recon;
@@ -396,10 +407,10 @@ async function main() {
     console.log(`  - ${maskEmail(target.email)}`);
   }
   if (recipients.length !== 62 || targets.length !== 52) {
-    console.log(
-      "[announcement-resend] WARNING: counts differ from the expected 62 resolved / 52 targets. " +
-        "Targets are still exactly (resolved − accepted − suppressed − synthetic) per reconciliation.",
+    console.error(
+      `[announcement-resend] ABORT: expected exactly 62 resolved / 52 targets, got ${recipients.length} / ${targets.length}. No emails sent.`,
     );
+    process.exit(4);
   }
 
   if (!apply) {

@@ -125,7 +125,7 @@ async function main() {
       return;
     }
 
-    const secret = <redacted>
+    const secret = process.env.CRON_SECRET;
     if (!secret) {
       console.error("[certificate-reconcile] CRON_SECRET is not set — aborting before any send.");
       process.exit(1);
