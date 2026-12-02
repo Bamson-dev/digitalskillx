@@ -15,6 +15,7 @@ import { refulfillPaystackExternalByReference } from "@/lib/paystack-external-re
 import { buildSendPathDeps } from "./send-path";
 import {
   isExternalPurchase,
+  recoverPurchaseAccessWithNewEmail as recoverPurchaseAccessWithNewEmailEngine,
   resendPurchaseAccessEmail as resendPurchaseAccessEmailEngine,
   type Db,
   type PurchaseEmailDeps,
@@ -157,6 +158,30 @@ export async function buildPurchaseEmailDeps(admin?: DbClient): Promise<{ db: Db
       }
     },
     getResendEmailStatus,
+    updateAccountEmail: async (studentId, newEmail) => {
+      // Move the login identity: Supabase auth account first (it owns the
+      // email), then the profile mirror. Payment, enrolment and certificate
+      // records key off the student id and are never touched.
+      const { error: authError } = await client.auth.admin.updateUserById(studentId, {
+        email: newEmail,
+        email_confirm: true,
+      });
+      if (authError) {
+        const message = authError.message.toLowerCase();
+        if (/already|exists|duplicate|registered/.test(message)) return { ok: false, error: "email_in_use" as const };
+        console.error("[purchase-email] recovery auth email update failed:", authError.message);
+        return { ok: false, error: "account_update_failed" as const };
+      }
+      const { error: profileError } = await client
+        .from("profiles")
+        .update({ email: newEmail })
+        .eq("id", studentId);
+      if (profileError) {
+        console.error("[purchase-email] recovery profile email update failed:", profileError.message);
+        return { ok: false, error: "account_update_failed" as const };
+      }
+      return { ok: true as const };
+    },
     audit: async (entry) => {
       await logAudit({
         action: entry.action,
@@ -182,4 +207,18 @@ export async function resendPurchaseAccessEmail(
 ) {
   const { db, deps } = await buildPurchaseEmailDeps();
   return resendPurchaseAccessEmailEngine(db, deps, transactionReference, opts);
+}
+
+/**
+ * Alternative-email account recovery (admin action). Support verifies the
+ * buyer's payment and identity through a private channel; this moves the
+ * login email and sends a fresh account-setup access email to the new
+ * address through the tracked path. All guards live in the engine.
+ */
+export async function recoverPurchaseAccessEmail(
+  transactionReference: string,
+  opts: { newEmail: string; actor: string; paymentVerified: boolean; identityVerified: boolean },
+) {
+  const { db, deps } = await buildPurchaseEmailDeps();
+  return recoverPurchaseAccessWithNewEmailEngine(db, deps, transactionReference, opts);
 }
