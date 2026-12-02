@@ -64,6 +64,8 @@ export type DeliveryRow = {
   next_retry_at: string | null;
   delivered_at: string | null;
   flagged_for_intervention: boolean;
+  recovered_to: string | null;
+  recovered_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -118,6 +120,13 @@ export type PurchaseEmailDeps = {
   refulfilHeld: (tx: TxRow) => Promise<{ ok: boolean; error?: string }>;
   /** Read an email's current status from the Resend API by message id. */
   getResendEmailStatus: (messageId: string) => Promise<ResendStatusRead | null>;
+  /** Move the student's login identity (auth account + profile) to a new
+   * email address. Only the server deps implement this; recovery refuses to
+   * run without it. Never touches payment or enrolment records. */
+  updateAccountEmail?: (
+    studentId: string,
+    newEmail: string,
+  ) => Promise<{ ok: true } | { ok: false; error: "email_in_use" | "account_update_failed" }>;
   sleep: (ms: number) => Promise<void>;
   audit: (entry: {
     action: string;
@@ -938,6 +947,205 @@ export async function resendPurchaseAccessEmail(
       ok: false,
       error: result.reason === "claim_lost" ? "claim_lost" : "send_failed",
       detail: result.error,
+    });
+  }
+  return finish({ ok: true, messageId: result.messageId, delivery: result.delivery });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Alternative-email account recovery (support process)                      */
+/* ------------------------------------------------------------------------ */
+
+export type AccountRecoveryResult =
+  | { ok: true; messageId?: string; delivery: DeliveryRow }
+  | {
+      ok: false;
+      error:
+        | "verification_required"
+        | "invalid_email"
+        | "email_unchanged"
+        | "email_in_use"
+        | "already_recovered"
+        | "recovery_unavailable"
+        | "account_update_failed"
+        | "transaction_not_found"
+        | "not_a_course_purchase"
+        | "verification_unavailable"
+        | "payment_not_verified"
+        | "amount_mismatch"
+        | "enrolment_missing"
+        | "already_delivered"
+        | "delivery_in_progress"
+        | "delivery_unconfirmed"
+        | "claim_lost"
+        | "render_failed"
+        | "send_failed";
+      detail?: string;
+      /** True when the login email was already moved before the failure —
+       * the caller must not report "nothing changed" in that case. */
+      emailChanged?: boolean;
+    };
+
+const RECOVERY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function maskEmailForAudit(email: string): string {
+  const at = email.indexOf("@");
+  if (at <= 0) return "***";
+  return `${email.slice(0, Math.min(3, at))}***${email.slice(at)}`;
+}
+
+/**
+ * Recover course access for a verified buyer whose registered email cannot
+ * receive mail (bounced or suppressed at the provider), using an alternative
+ * email the buyer provided through private support.
+ *
+ * Guards, in order: support must attest payment + identity verification ->
+ * payment re-verified with Paystack (status + amount + currency) -> enrolment
+ * confirmed -> the existing delivery must be genuinely unreachable (delivered
+ * is refused; an in-flight acceptance is resolved against the provider first)
+ * -> one recovery per purchase -> the new address must be valid, different,
+ * and not another student's -> the login identity (auth + profile) is moved
+ * -> a fresh account-setup access email is sent to the NEW address through
+ * the tracked path. The old address is never emailed again, provider
+ * suppression is never bypassed (if the new address is also suppressed, the
+ * provider refuses it and the record flags again), no password is ever
+ * exposed, and payment / enrolment / certificate records are never altered.
+ */
+export async function recoverPurchaseAccessWithNewEmail(
+  db: Db,
+  deps: PurchaseEmailDeps,
+  transactionReference: string,
+  opts: { newEmail: string; actor: string; paymentVerified: boolean; identityVerified: boolean },
+): Promise<AccountRecoveryResult> {
+  const reference = transactionReference.trim();
+  const newEmail = opts.newEmail.trim().toLowerCase();
+  const finish = async (result: AccountRecoveryResult): Promise<AccountRecoveryResult> => {
+    await deps.audit({
+      action: "purchase_email_recovery_email_change",
+      targetId: reference || null,
+      metadata: {
+        actor: opts.actor,
+        ok: result.ok,
+        error: result.ok ? null : result.error,
+        new_recipient: maskEmailForAudit(newEmail),
+        email_changed: result.ok ? true : Boolean(!result.ok && result.emailChanged),
+      },
+    });
+    return result;
+  };
+
+  if (!opts.paymentVerified || !opts.identityVerified) {
+    return finish({ ok: false, error: "verification_required" });
+  }
+  if (!RECOVERY_EMAIL_RE.test(newEmail)) return finish({ ok: false, error: "invalid_email" });
+  if (!deps.updateAccountEmail) return finish({ ok: false, error: "recovery_unavailable" });
+
+  const tx = reference ? await loadTransaction(db, reference) : null;
+  if (!tx) return finish({ ok: false, error: "transaction_not_found" });
+  if (!tx.course_id || !tx.student_id) return finish({ ok: false, error: "not_a_course_purchase" });
+
+  const verified = await deps.verifyPaystack(reference);
+  if (!verified) return finish({ ok: false, error: "verification_unavailable" });
+  if (verified.status !== "success") return finish({ ok: false, error: "payment_not_verified" });
+  if (
+    (verified.amount !== undefined && verified.amount !== tx.amount) ||
+    (verified.currency !== undefined && verified.currency !== tx.currency)
+  ) {
+    return finish({ ok: false, error: "amount_mismatch" });
+  }
+  if (tx.status !== "success") return finish({ ok: false, error: "payment_not_verified" });
+
+  const { data: enrolment } = await db
+    .from("enrollments")
+    .select("id")
+    .eq("student_id", tx.student_id)
+    .eq("course_id", tx.course_id)
+    .maybeSingle();
+  if (!enrolment) return finish({ ok: false, error: "enrolment_missing" });
+
+  const { data: profile } = await db
+    .from("profiles")
+    .select("email")
+    .eq("id", tx.student_id)
+    .maybeSingle();
+  if (!profile?.email) return finish({ ok: false, error: "transaction_not_found", detail: "Student profile has no email." });
+  const oldEmail = String(profile.email).trim().toLowerCase();
+  if (newEmail === oldEmail) return finish({ ok: false, error: "email_unchanged" });
+
+  const { data: collisions } = await db
+    .from("profiles")
+    .select("id")
+    .ilike("email", newEmail)
+    .limit(8);
+  if ((collisions ?? []).some((row: { id: string }) => row.id !== tx.student_id)) {
+    return finish({ ok: false, error: "email_in_use" });
+  }
+
+  let delivery = await ensurePurchaseEmailRecord(db, deps, {
+    transactionReference: reference,
+    emailType: "paystack_course_access",
+    recipient: oldEmail,
+    courseId: tx.course_id,
+    studentId: tx.student_id,
+  });
+
+  if (delivery.recovered_at) return finish({ ok: false, error: "already_recovered" });
+  if (delivery.status === "delivered") return finish({ ok: false, error: "already_delivered" });
+
+  // An earlier send was accepted but never confirmed: resolve it against the
+  // provider before deciding the address is unreachable.
+  if ((delivery.status === "accepted" || delivery.status === "delayed") && delivery.provider_message_id) {
+    const read = await deps.getResendEmailStatus(delivery.provider_message_id);
+    if (!read) return finish({ ok: false, error: "delivery_unconfirmed" });
+    const outcome = await applyProviderStatusRead(db, deps, delivery, read);
+    if (outcome === "delivered") return finish({ ok: false, error: "already_delivered" });
+    if (outcome === "still_pending" || outcome === "flagged") {
+      return finish({ ok: false, error: "delivery_in_progress" });
+    }
+    delivery = (await loadDeliveryById(db, delivery.id)) ?? delivery;
+    if (delivery.recovered_at) return finish({ ok: false, error: "already_recovered" });
+  }
+
+  const moved = await deps.updateAccountEmail(tx.student_id, newEmail);
+  if (!moved.ok) return finish({ ok: false, error: moved.error });
+
+  // Point the logical delivery record at the new address and reset it for a
+  // fresh tracked send. Attempt history is preserved; the recovery is stamped
+  // on the record, which is also what enforces one recovery per purchase.
+  const nowIso = iso(deps.now());
+  const resetPatch = {
+    recipient: newEmail,
+    status: "pending" as DeliveryStatus,
+    provider_message_id: null,
+    next_retry_at: null,
+    delivered_at: null,
+    last_error: null,
+    flagged_for_intervention: false,
+    recovered_to: newEmail,
+    recovered_at: nowIso,
+    updated_at: nowIso,
+  };
+  await db.from("purchase_email_deliveries").update(resetPatch).eq("id", delivery.id);
+  delivery = { ...delivery, ...resetPatch };
+
+  const rendered = await deps.renderAccessEmail(tx);
+  if (!rendered || rendered.to.trim().toLowerCase() !== newEmail) {
+    // The address has moved but the email could not be prepared: leave the
+    // record in a retryable failed state so the worker sends it later.
+    await db
+      .from("purchase_email_deliveries")
+      .update({ status: "failed", last_error: "Recovery email could not be prepared.", next_retry_at: nowIso, updated_at: nowIso })
+      .eq("id", delivery.id);
+    return finish({ ok: false, error: "render_failed", emailChanged: true });
+  }
+
+  const result = await attemptSend(db, deps, delivery, rendered, {});
+  if (!result.sent) {
+    return finish({
+      ok: false,
+      error: result.reason === "claim_lost" ? "claim_lost" : "send_failed",
+      detail: result.error,
+      emailChanged: true,
     });
   }
   return finish({ ok: true, messageId: result.messageId, delivery: result.delivery });

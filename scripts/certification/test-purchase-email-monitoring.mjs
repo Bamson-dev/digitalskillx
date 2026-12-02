@@ -30,6 +30,7 @@ const {
   reconcilePurchaseEmails,
   runPurchaseEmailMonitor,
   resendPurchaseAccessEmail,
+  recoverPurchaseAccessWithNewEmail,
   retryBackoffMs,
   MAX_SEND_ATTEMPTS,
 } = engine;
@@ -68,6 +69,8 @@ const DEFAULTS = {
     next_retry_at: null,
     delivered_at: null,
     flagged_for_intervention: false,
+    recovered_to: null,
+    recovered_at: null,
     course_id: null,
     student_id: null,
   },
@@ -99,6 +102,7 @@ function createDb(clock) {
       st.filters.every(({ type, col, val }) => {
         const v = pick(row, col);
         if (type === "eq") return v === val;
+        if (type === "ilike") return v !== null && v !== undefined && String(v).toLowerCase() === String(val).toLowerCase();
         if (type === "is") return v === val;
         if (type === "not_is") return v !== val;
         if (type === "in") return val.includes(v);
@@ -147,6 +151,7 @@ function createDb(clock) {
       delete() { st.op = "delete"; return api; },
       select() { st.want = true; return api; },
       eq(col, val) { st.filters.push({ type: "eq", col, val }); return api; },
+      ilike(col, val) { st.filters.push({ type: "ilike", col, val }); return api; },
       is(col, val) { st.filters.push({ type: "is", col, val }); return api; },
       not(col, op, val) { st.filters.push({ type: "not_is", col, val }); return api; },
       in(col, val) { st.filters.push({ type: "in", col, val }); return api; },
@@ -863,6 +868,133 @@ const rendered = { to: "buyer@example.com", subject: "Your course access is read
 }
 
 /* ------------------------------------------------------------------------ */
+/* 16. Alternative-email account recovery                                    */
+/* ------------------------------------------------------------------------ */
+{
+  const NEW_EMAIL = "new-address@example.com";
+  const recoveryHarness = (overrides = {}) => {
+    const h = harness({
+      renderAccessEmail: async (tx) => ({
+        to: NEW_EMAIL,
+        subject: "Your DigitalSkillX login and course access",
+        html: `<p>access ${tx.reference}</p>`,
+      }),
+      ...overrides,
+    });
+    h.calls.emailUpdates = [];
+    h.deps.updateAccountEmail = async (studentId, newEmail) => {
+      h.calls.emailUpdates.push({ studentId, newEmail });
+      await h.db.from("profiles").update({ email: newEmail }).eq("id", studentId);
+      return { ok: true };
+    };
+    return h;
+  };
+  const seedSuppressed = async (h, reference) => {
+    await seedProfile(h.db);
+    await seedTx(h.db, h.clock, reference);
+    await seedEnrolment(h.db);
+    await sendPurchaseEmailTracked(h.db, h.deps, {
+      transactionReference: reference,
+      emailType: "paystack_course_access",
+      recipient: "buyer@example.com",
+      courseId: COURSE,
+      studentId: STUDENT,
+      preRendered: rendered,
+    });
+    await applyResendDeliveryEvent(h.db, h.deps, { type: "email.suppressed", data: { email_id: "re_msg_1" } });
+  };
+  const attest = { newEmail: NEW_EMAIL, actor: "admin-7", paymentVerified: true, identityVerified: true };
+
+  // Attestation is mandatory.
+  {
+    const h = recoveryHarness();
+    await seedSuppressed(h, "ref_16a");
+    const r = await recoverPurchaseAccessWithNewEmail(h.db, h.deps, "ref_16a", { ...attest, identityVerified: false });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "verification_required");
+    assert.equal(h.calls.emailUpdates.length, 0);
+    assert.equal(deliveries(h.db)[0].recipient, "buyer@example.com");
+  }
+
+  // Without the server dep the recovery refuses to run.
+  {
+    const h = harness();
+    await seedSuppressed(h, "ref_16b");
+    const r = await recoverPurchaseAccessWithNewEmail(h.db, h.deps, "ref_16b", attest);
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "recovery_unavailable");
+  }
+
+  // Happy path: suppressed buyer recovered to a new address.
+  {
+    const h = recoveryHarness();
+    await seedSuppressed(h, "ref_16c");
+    const sendsBefore = h.calls.sends.length;
+    const r = await recoverPurchaseAccessWithNewEmail(h.db, h.deps, "ref_16c", attest);
+    assert.equal(r.ok, true);
+    assert.deepEqual(h.calls.emailUpdates, [{ studentId: STUDENT, newEmail: NEW_EMAIL }]);
+    const row = deliveries(h.db)[0];
+    assert.equal(row.recipient, NEW_EMAIL);
+    assert.equal(row.status, "accepted");
+    assert.ok(row.recovered_at, "recovery is stamped on the record");
+    assert.equal(row.recovered_to, NEW_EMAIL);
+    assert.equal(row.flagged_for_intervention, false, "intervention performed clears the flag");
+    assert.equal(h.calls.sends.length, sendsBefore + 1);
+    assert.equal(h.calls.sends[h.calls.sends.length - 1].to, NEW_EMAIL, "fresh access email goes to the new address only");
+    assert.equal(h.db.t("profiles")[0].email, NEW_EMAIL);
+    assert.equal(h.db.t("transactions").length, 1, "recovery never creates a payment");
+    assert.equal(h.db.t("enrollments").length, 1, "recovery never creates an enrolment");
+    assert.ok(
+      h.calls.audits.some((a) => a.action === "purchase_email_recovery_email_change" && a.metadata?.ok === true && a.metadata?.new_recipient === "new***@example.com"),
+      "recovery is audited with a masked recipient",
+    );
+
+    // One recovery per purchase.
+    const r2 = await recoverPurchaseAccessWithNewEmail(h.db, h.deps, "ref_16c", { ...attest, newEmail: "third@example.com" });
+    assert.equal(r2.ok, false);
+    assert.equal(r2.error, "already_recovered");
+    assert.equal(h.calls.emailUpdates.length, 1);
+  }
+
+  // Delivered purchases are refused; another student's address is refused;
+  // the same address is refused.
+  {
+    const h = recoveryHarness();
+    await seedProfile(h.db);
+    await seedTx(h.db, h.clock, "ref_16d");
+    await seedEnrolment(h.db);
+    await sendPurchaseEmailTracked(h.db, h.deps, {
+      transactionReference: "ref_16d",
+      emailType: "paystack_course_access",
+      recipient: "buyer@example.com",
+      courseId: COURSE,
+      studentId: STUDENT,
+      preRendered: rendered,
+    });
+    await applyResendDeliveryEvent(h.db, h.deps, { type: "email.delivered", data: { email_id: "re_msg_1" } });
+    const r = await recoverPurchaseAccessWithNewEmail(h.db, h.deps, "ref_16d", attest);
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "already_delivered");
+    assert.equal(h.calls.emailUpdates.length, 0);
+
+    const h2 = recoveryHarness();
+    await seedSuppressed(h2, "ref_16e");
+    await h2.db.from("profiles").insert({ id: "99999999-8888-7777-6666-555555555555", email: NEW_EMAIL, full_name: "Other Student" });
+    const r2 = await recoverPurchaseAccessWithNewEmail(h2.db, h2.deps, "ref_16e", attest);
+    assert.equal(r2.ok, false);
+    assert.equal(r2.error, "email_in_use");
+    assert.equal(h2.calls.emailUpdates.length, 0);
+
+    const h3 = recoveryHarness();
+    await seedSuppressed(h3, "ref_16f");
+    const r3 = await recoverPurchaseAccessWithNewEmail(h3.db, h3.deps, "ref_16f", { ...attest, newEmail: "buyer@example.com" });
+    assert.equal(r3.ok, false);
+    assert.equal(r3.error, "email_unchanged");
+  }
+  ok("16. account recovery: attestation + Paystack guards, one-per-purchase, collision/delivered refusals, audited happy path");
+}
+
+/* ------------------------------------------------------------------------ */
 /* Source wiring checks                                                      */
 /* ------------------------------------------------------------------------ */
 {
@@ -896,6 +1028,20 @@ const rendered = { to: "buyer@example.com", subject: "Your course access is read
   const page = src("app/(admin)/admin/(panel)/purchase-emails/page.tsx");
   assert.match(page, /Resend Purchase Email/);
   ok("send path + admin UI wiring present");
+}
+{
+  const migration = src("supabase/migrations/0062_purchase_email_recovery.sql");
+  assert.match(migration, /recovered_to/);
+  assert.match(migration, /recovered_at/);
+  const page = src("app/(admin)/admin/(panel)/purchase-emails/page.tsx");
+  assert.match(page, /Recover access with an alternative email/);
+  assert.match(page, /recoverPurchaseEmailAction/);
+  const actions = src("app/(admin)/admin/(panel)/purchase-emails/actions.ts");
+  assert.match(actions, /recoverPurchaseAccessEmail/);
+  const server = src("lib/purchase-email/server.ts");
+  assert.match(server, /updateAccountEmail/);
+  assert.match(server, /updateUserById/);
+  ok("account recovery wiring: migration 0062 + admin form + server identity update");
 }
 
 console.log(`\n${passed} checks passed — purchase email monitoring suite`);

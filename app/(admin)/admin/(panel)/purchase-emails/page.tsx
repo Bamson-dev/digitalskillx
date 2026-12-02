@@ -9,7 +9,7 @@ import {
   purchaseEmailOverview,
   type PurchaseEmailFilters,
 } from "@/lib/purchase-email/admin-data";
-import { resendPurchaseEmailAction } from "./actions";
+import { recoverPurchaseEmailAction, resendPurchaseEmailAction } from "./actions";
 
 export const metadata: Metadata = { title: "Purchase emails" };
 export const dynamic = "force-dynamic";
@@ -132,6 +132,48 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
         ))}
       </div>
 
+      <Card>
+        <h2 className="text-base font-semibold">Recover access with an alternative email</h2>
+        <p className="mt-1 max-w-3xl text-sm text-muted">
+          For a buyer whose registered email bounced or was suppressed and who cannot receive a
+          password reset either. The buyer provides an alternative email through private support;
+          verify their payment (Paystack reference and amount) and identity first, then attest both
+          below. The payment is re-verified with Paystack before anything changes. The login email
+          is updated and a fresh access email is sent to the new address — the old address is never
+          emailed again, and one recovery is allowed per purchase.
+        </p>
+        <form action={recoverPurchaseEmailAction} className="mt-3 flex max-w-3xl flex-col gap-3">
+          <div className="flex flex-wrap gap-3">
+            <input
+              name="transaction_reference"
+              required
+              placeholder="Transaction reference (e.g. T123456789)"
+              className="min-w-64 flex-1 rounded-md border px-3 py-2 text-sm"
+            />
+            <input
+              name="new_email"
+              type="email"
+              required
+              placeholder="Customer's alternative email"
+              className="min-w-64 flex-1 rounded-md border px-3 py-2 text-sm"
+            />
+          </div>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="payment_verified" required className="mt-0.5" />
+            Payment verified — the reference and ₦ amount match the customer&apos;s Paystack payment.
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="identity_verified" required className="mt-0.5" />
+            Identity verified — the customer proved this is their purchase through private support.
+          </label>
+          <div>
+            <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium">
+              Update email &amp; send fresh access email
+            </button>
+          </div>
+        </form>
+      </Card>
+
       <div className="flex flex-wrap items-center gap-2">
         <Link
           href={`/admin/purchase-emails?${qs(searchParams, { status: undefined, page: undefined })}`}
@@ -188,6 +230,11 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
                   <span className="block text-xs text-muted">{r.email_type}</span>
                   {r.flagged_for_intervention ? (
                     <span className="block text-xs font-semibold text-red-700">Needs intervention</span>
+                  ) : null}
+                  {r.recovered_at ? (
+                    <span className="block text-xs text-muted">
+                      Recovered to this address {lagos(r.recovered_at)}
+                    </span>
                   ) : null}
                 </td>
                 <td className="px-3 py-2">{r.courseTitle ?? "—"}</td>
