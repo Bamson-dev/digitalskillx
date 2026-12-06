@@ -363,17 +363,17 @@ await test("a failed enrolment releases the claim and a retry completes without 
   assert.equal(h.calls.track, 1);
 });
 
-await test("a failed access email retries the email only, never a second enrolment or Purchase before success", async () => {
+await test("a failed access email retries the email only; the verified payment's Purchase fires once and is never repeated", async () => {
   const h = harness({ emailFails: true });
   const first = await charge(h, "ref_email_retry");
   assert.equal(first.ok, false);
-  assert.equal(h.calls.track, 0, "no Purchase event before access is delivered");
+  assert.equal(h.calls.track, 1, "Purchase fires for the verified payment even when the access email fails");
   h.fixEmail();
   const second = await charge(h, "ref_email_retry");
   assert.equal(second.ok, true);
   assert.equal(h.admin.tables.enrollments.length, 1);
   assert.equal(h.calls.email, 2);
-  assert.equal(h.calls.track, 1);
+  assert.equal(h.calls.track, 1, "the retry sends no second Purchase");
   const third = await charge(h, "ref_email_retry");
   assert.equal(third.alreadyFulfilled, true);
   assert.equal(h.calls.email, 2);
