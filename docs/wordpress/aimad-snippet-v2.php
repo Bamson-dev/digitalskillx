@@ -162,7 +162,7 @@ function aimad_render_thankyou() {
         );
         echo '<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");';
         echo 'fbq("init",' . $pixel . ');fbq("trackSingle",' . $pixel . ',"PageView",{},{eventID:"pv_ty_"+Date.now().toString(36)});';
-        echo 'try{var k="aimad_purchase_"+' . wp_json_encode($ref) . ';if(!localStorage.getItem(k)){localStorage.setItem(k,"1");fbq("trackSingle",' . $pixel . ',"Purchase",' . wp_json_encode($pd) . ',{eventID:' . wp_json_encode('purchase_' . $ref) . '});}}catch(e){}';
+        echo 'try{var k="aimad_purchase_"+' . wp_json_encode($ref) . ';if(!localStorage.getItem(k)){localStorage.setItem(k,"1");fbq("trackSingle",' . $pixel . ',"Purchase",' . wp_json_encode($pd) . ',{eventID:' . wp_json_encode($ref) . '});}}catch(e){}';
         echo '</script>';
     }
     echo '</head><body><!-- aimad:' . esc_html($state) . ' --><div class="wrap"><div class="card">';

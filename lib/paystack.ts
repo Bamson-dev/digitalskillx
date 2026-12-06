@@ -87,6 +87,7 @@ export type VerifiedTransaction = {
     email?: string;
     first_name?: string;
     last_name?: string;
+    phone?: string;
   };
   page?: { slug?: string; name?: string } | null;
   plan?: { name?: string; plan_code?: string } | null;

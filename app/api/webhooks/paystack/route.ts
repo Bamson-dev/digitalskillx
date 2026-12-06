@@ -15,6 +15,7 @@ import {
 import { isLeadthurHandoffRequest } from "@/lib/leadthur-handoff";
 import { handleLeadthurHandoffRequest } from "@/lib/leadthur-handoff-handler";
 import { ensurePurchaseEnrollment } from "@/lib/purchase";
+import { trackNativeCoursePurchase } from "@/lib/native-purchase-tracking";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import { secureLog } from "@/lib/secure-log";
 import type { Json } from "@/types/database";
@@ -162,6 +163,16 @@ export async function POST(request: NextRequest) {
         console.error("[webhooks/paystack] enrollment repair", reference, err);
       }
     }
+    // A verified successful payment owes Meta its Purchase event even when the
+    // student and enrolment already existed. No-op for non-catalog courses and
+    // for transactions whose event Meta already accepted.
+    await trackNativeCoursePurchase({
+      admin,
+      reference,
+      customerEmail: event.data?.customer?.email ?? null,
+      customerPhone: event.data?.customer?.phone ?? null,
+      clientIpAddress: event.data?.ip_address ?? null,
+    });
     await recoveryOnPaymentSucceeded(admin, reference);
     return NextResponse.json({ received: true, alreadyFulfilled: true });
   }
@@ -204,6 +215,16 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ error: result.error }, { status: statusCode });
   }
+
+  // Native checkout fulfilment never passes through the external Payment Page
+  // tracking path, so fire the Meta Purchase here for catalog courses.
+  await trackNativeCoursePurchase({
+    admin,
+    reference,
+    customerEmail: result.buyerEmail ?? event.data?.customer?.email ?? null,
+    customerPhone: event.data?.customer?.phone ?? null,
+    clientIpAddress: event.data?.ip_address ?? null,
+  });
 
   // Close any open payment recovery for this order and stop its reminders.
   await recoveryOnPaymentSucceeded(admin, reference, {

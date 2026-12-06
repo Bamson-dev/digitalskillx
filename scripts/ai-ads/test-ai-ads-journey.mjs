@@ -152,7 +152,7 @@ await check("J7. status endpoint logic reports paid only after fulfilment, with 
   assert.equal(paid.status, "paid");
   assert.equal(paid.product.valueNgn, 14_999);
   const event = tracking.buildMetaPurchaseEvent({ reference: ref, customerEmail: "Buyer@Example.com", product: MC }, 1_800_000_000).data[0];
-  assert.equal(event.event_id, `purchase_${ref}`);
+  assert.equal(event.event_id, ref);
   assert.equal(event.custom_data.value, paid.product.valueNgn);
   assert.equal(event.custom_data.currency, paid.product.currency);
   assert.deepEqual(event.custom_data.content_ids, [paid.product.key]);

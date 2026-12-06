@@ -80,10 +80,12 @@ export type PaystackChargePayload = {
   currency?: string;
   status?: string;
   metadata?: Record<string, unknown>;
+  ip_address?: string;
   customer?: {
     email?: string;
     first_name?: string;
     last_name?: string;
+    phone?: string;
   };
   plan?: { name?: string; plan_code?: string } | null;
   authorization?: { channel?: string } | null;

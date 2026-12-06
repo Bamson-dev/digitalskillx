@@ -3,6 +3,7 @@ import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import { completePaidCheckout, readPendingCheckoutDetails } from "@/lib/guest-checkout";
+import { trackNativeCoursePurchase } from "@/lib/native-purchase-tracking";
 import { waitForSignedInCookies } from "@/lib/auth/wait-for-auth-cookies";
 import {
   createRouteHandlerClientWithPendingCookies,
@@ -104,6 +105,17 @@ export async function POST(request: NextRequest) {
     if (!result.ok) {
       return jsonError(result.error, result.status);
     }
+
+    // Browser-redirect fulfilment can beat the webhook; make sure the Meta
+    // Purchase for a catalog course is not left waiting on the webhook.
+    await trackNativeCoursePurchase({
+      admin,
+      reference,
+      customerEmail: result.buyerEmail ?? bindingEmail ?? null,
+      clientIpAddress:
+        request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+      clientUserAgent: request.headers.get("user-agent"),
+    });
 
     let sessionEstablished = false;
     if (!user && result.session) {

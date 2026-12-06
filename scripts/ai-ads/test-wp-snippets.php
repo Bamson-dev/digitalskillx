@@ -75,7 +75,7 @@ $ref = 'T123456789012';
 $p = ty($ref, resp(200, array('status' => 'paid', 'fulfillment' => 'email_sent', 'enrolled' => true, 'emailSent' => true, 'product' => $product)));
 check('T1. paid: success page, access button to the course, login link', strpos($p, 'aimad:paid') !== false && strpos($p, 'ACCESS YOUR PROGRAMME') !== false && strpos($p, $product['courseUrl']) !== false && strpos($p, 'digitalskillx.com/login') !== false);
 check('T2. paid: the server is asked about this exact reference', $GLOBALS['calls'] === array('https://www.digitalskillx.com/api/purchase-status?reference=' . $ref));
-check('T3. paid: Purchase uses eventID purchase_<reference>, NGN 14999, pixel 1043090941844015', strpos($p, '"eventID":"purchase_' . $ref . '"') !== false || strpos($p, 'eventID:"purchase_' . $ref . '"') !== false);
+check('T3. paid: Purchase uses eventID = the Paystack reference itself, NGN 14999, pixel 1043090941844015', strpos($p, '"eventID":"' . $ref . '"') !== false || strpos($p, 'eventID:"' . $ref . '"') !== false);
 check('T3b. paid: value, currency, product id come from the server response', strpos($p, '"value":14999') !== false && strpos($p, '"currency":"NGN"') !== false && strpos($p, 'ai-ads-automation-masterclass') !== false && strpos($p, '1043090941844015') !== false);
 check('T4. paid: refresh guard stops a second browser Purchase', strpos($p, 'localStorage.getItem') !== false && strpos($p, 'localStorage.setItem') !== false);
 check('T5. paid: email sent wording', strpos($p, 'We sent your login details') !== false);

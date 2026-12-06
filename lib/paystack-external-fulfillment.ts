@@ -42,6 +42,7 @@ export type LeadthurHandoffPayment = {
   currency: string;
   status: string;
   customerEmail: string;
+  customerPhone?: string | null;
   paidAt?: string | null;
   leadthurEventId?: string;
 };
@@ -374,6 +375,7 @@ export async function fulfillPaystackExternalCharge(params: {
 
   let product: PaystackExternalProduct | null = null;
   let buyerEmail = "";
+  let buyerPhone: string | null = null;
   let verifiedClientIp: string | null = null;
   let buyerName: string | null = null;
   let paystackSource: ExternalPaystackData["source"] = "paystack_payment_page";
@@ -434,6 +436,7 @@ export async function fulfillPaystackExternalCharge(params: {
     verifiedAmount = handoff.amount;
     verifiedCurrency = handoff.currency.toUpperCase();
     buyerEmail = handoff.customerEmail.trim().toLowerCase();
+    buyerPhone = handoff.customerPhone?.trim() || null;
     paystackSource = "leadthur-paystack-router";
     secureLog("info", logSource, "payment_verified", {
       reference,
@@ -498,6 +501,8 @@ export async function fulfillPaystackExternalCharge(params: {
       params.webhookData?.customer?.email?.trim().toLowerCase() ||
       "";
     buyerName = buyerNameFromCharge(params.webhookData ?? null, verified.customer);
+    buyerPhone =
+      verified.customer?.phone?.trim() || params.webhookData?.customer?.phone?.trim() || null;
 
     if (params.attributedProductKey) {
       product = resolveExternalProductByKey(params.attributedProductKey);
@@ -768,6 +773,7 @@ export async function fulfillPaystackExternalCharge(params: {
       course,
       baseData,
       buyerEmail,
+      buyerPhone,
       buyerName,
       verifiedClientIp,
       paystackSource,
@@ -789,6 +795,7 @@ type ClaimedRunInput = {
   course: { id: string; title: string };
   baseData: Record<string, unknown>;
   buyerEmail: string;
+  buyerPhone: string | null;
   buyerName: string | null;
   verifiedClientIp: string | null;
   paystackSource: ExternalPaystackData["source"];
@@ -809,6 +816,7 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
       const needsEmail =
         (!externalMeta?.access_email_sent_at || params.forceEmail || params.issueLoginPassword) &&
         buyerEmail;
+      let duplicateEmailError: string | null = null;
       if (needsEmail) {
         const { data: profile } = await admin
           .from("profiles")
@@ -848,14 +856,10 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
           fulfillment_error: emailResult.sent ? null : emailResult.error ?? "email_failed",
         });
         if (!emailResult.sent) {
-          return {
-            handled: true,
-            ok: false,
-            reference,
-            error: emailResult.error ?? "Access email failed to send.",
-            permanent: false,
-            status: 500,
-          };
+          // Do not return yet: purchase tracking is owed for this verified
+          // payment regardless of the email outcome. It runs below, then the
+          // email failure is reported so Paystack retries the delivery.
+          duplicateEmailError = emailResult.error ?? "Access email failed to send.";
         }
       }
       // Purchase tracking may still be owed from an earlier delivery.
@@ -872,6 +876,16 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
         ),
         stillOwner,
       });
+      if (duplicateEmailError) {
+        return {
+          handled: true,
+          ok: false,
+          reference,
+          error: duplicateEmailError,
+          permanent: false,
+          status: 500,
+        };
+      }
       return {
         handled: true,
         ok: true,
@@ -1031,12 +1045,20 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
 
     if (emailResult.sent) {
       secureLog("info", "paystack/external", "email_sent", { reference });
-      await trackPurchaseOnce({ input, externalMeta, stillOwner });
     } else {
       secureLog("warn", "paystack/external", "email_failed", {
         reference,
         error: emailResult.error,
       });
+    }
+
+    // Purchase tracking follows the verified payment, never the email outcome:
+    // a buyer whose access email failed still bought the course, and Meta must
+    // see the conversion. trackPurchaseOnce is fail-open and records the send
+    // only when Meta accepted it, so a later retry can still deliver it.
+    await trackPurchaseOnce({ input, externalMeta, stillOwner });
+
+    if (!emailResult.sent) {
       // Enrollment succeeded; ask Paystack to retry so access email is resent.
       return {
         handled: true,
@@ -1107,6 +1129,7 @@ async function trackPurchaseOnce(args: {
   const tracking = await deps.trackPurchase({
     reference,
     customerEmail: buyerEmail,
+    customerPhone: input.buyerPhone,
     clientIpAddress: input.verifiedClientIp,
     product,
   });

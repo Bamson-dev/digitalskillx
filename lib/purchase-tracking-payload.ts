@@ -18,6 +18,8 @@ export type MetaPurchaseProduct = {
 export type MetaPurchaseContext = {
   reference: string;
   customerEmail: string;
+  /** Customer phone from the Paystack payload, when Paystack returns one. */
+  customerPhone?: string | null;
   product: MetaPurchaseProduct;
   /** Customer IP from the verified Paystack transaction, when Paystack returns one. */
   clientIpAddress?: string | null;
@@ -56,14 +58,38 @@ export function normalizeClientIp(raw?: string | null): string | undefined {
 
 /**
  * Browser and server must send the same event_id so Meta counts one Purchase.
- * The browser thank-you page uses the same format with the Paystack reference.
+ * The event_id is the Paystack transaction reference itself, exactly as the
+ * browser thank-you page sends it.
  */
 export function metaPurchaseEventId(reference: string): string {
-  return `purchase_${reference}`;
+  return reference;
 }
 
 export function sha256HexEmail(email: string): string {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
+
+/**
+ * Meta wants phone numbers as digits only, country code included, then SHA-256
+ * hashed. Paystack returns Nigerian numbers in mixed formats (+234…, 234…, 0…).
+ * Normalise: strip non-digits and any international "00" prefix; a local
+ * 0-leading 11-digit number or a bare 10-digit number gets the 234 country
+ * code. Anything that does not end up 7–15 digits is dropped, never guessed.
+ */
+export function normalizePhoneDigits(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  let digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = `234${digits.slice(1)}`;
+  else if (digits.length === 10) digits = `234${digits}`;
+  if (digits.length < 7 || digits.length > 15) return undefined;
+  return digits;
+}
+
+export function sha256HexPhone(raw?: string | null): string | undefined {
+  const digits = normalizePhoneDigits(raw);
+  if (!digits) return undefined;
+  return createHash("sha256").update(digits).digest("hex");
 }
 
 export function resolveMetaPixelId(
@@ -92,6 +118,8 @@ export function buildMetaPurchaseEvent(
   const userData: Record<string, unknown> = {
     em: [sha256HexEmail(ctx.customerEmail)],
   };
+  const phoneHash = sha256HexPhone(ctx.customerPhone);
+  if (phoneHash) userData.ph = [phoneHash];
   // Meta wants IP and user agent in clear text, never hashed.
   const ip = normalizeClientIp(ctx.clientIpAddress);
   if (ip) userData.client_ip_address = ip;

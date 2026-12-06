@@ -14,6 +14,7 @@ import {
 export type PurchaseTrackingContext = {
   reference: string;
   customerEmail: string;
+  customerPhone?: string | null;
   clientIpAddress?: string | null;
   clientUserAgent?: string | null;
   product: Pick<
