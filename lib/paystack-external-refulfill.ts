@@ -70,7 +70,7 @@ export async function refulfillPaystackExternalByReference(
     attributedProductKey?: string;
     /**
      * Send the Meta Purchase if it was never recorded. Deduped by purchase_tracking_sent_at
-     * and by event_id purchase_<reference>. Off for manual operator re-runs.
+     * and by event_id (the Paystack reference). Off for manual operator re-runs.
      */
     trackPurchase?: boolean;
   },

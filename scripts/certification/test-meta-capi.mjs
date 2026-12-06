@@ -69,7 +69,7 @@ await check("M1. Purchase payload: name, time, id, source, value, currency, cont
   const e = data[0];
   assert.equal(e.event_name, "Purchase");
   assert.equal(e.event_time, NOW);
-  assert.equal(e.event_id, "purchase_ref_abc123");
+  assert.equal(e.event_id, "ref_abc123");
   assert.equal(e.action_source, "website");
   assert.equal(e.event_source_url, "https://aimoneycode.com.ng/ai-ad/thank-you/");
   assert.equal(e.custom_data.value, 14999);
@@ -130,7 +130,7 @@ await check("M7. configured token: one call to the pixel endpoint, outcome sent"
   assert.equal(meta.length, 1);
   assert.ok(meta[0].url.includes(`/${PIXEL}/events`));
   const body = JSON.parse(meta[0].init.body);
-  assert.equal(body.data[0].event_id, "purchase_ref_abc123");
+  assert.equal(body.data[0].event_id, "ref_abc123");
   assert.equal(body.test_event_code, undefined, "no test code unless configured");
   resetEnv();
 });
@@ -177,14 +177,44 @@ await check("M10. network error never throws out of trackExternalPurchase", asyn
   resetEnv();
 });
 
-await check("M11. fulfilment records purchase tracking only when Meta accepted the event", () => {
+await check("M11. fulfilment records purchase tracking only when Meta accepted the event, and tracking is not gated on the access email", () => {
   const src = read("lib/paystack-external-fulfillment.ts");
   assert.match(src, /tracking\.meta === "sent"/);
   assert.match(src, /externalMeta\?\.purchase_tracking_sent_at\) return/, "once per transaction");
-  const gate = src.indexOf("if (emailResult.sent) {");
-  const track = src.lastIndexOf("await trackPurchaseOnce({");
   const verify = src.indexOf('verified.status !== "success"');
-  assert.ok(verify > -1 && gate > verify && track > gate, "tracking only after verified payment and access email");
+  const gate = src.indexOf("if (emailResult.sent) {");
+  const track = src.indexOf("await trackPurchaseOnce({", gate);
+  assert.ok(verify > -1 && gate > verify && track > gate, "tracking only after verified payment");
+  const between = src.slice(gate, track);
+  assert.ok(
+    between.includes("email_failed"),
+    "tracking runs after the email outcome is known, whether it succeeded or failed",
+  );
+});
+
+await check("M13. phone is normalised to digits with country code and SHA-256 hashed; junk is dropped", () => {
+  const expected = crypto.createHash("sha256").update("2348031234567").digest("hex");
+  const local = payload.buildMetaPurchaseEvent(ctx({ customerPhone: "0803 123 4567" }), NOW).data[0].user_data;
+  assert.deepEqual(local.ph, [expected]);
+  const intl = payload.buildMetaPurchaseEvent(ctx({ customerPhone: "+234 803 123 4567" }), NOW).data[0].user_data;
+  assert.deepEqual(intl.ph, [expected]);
+  const junk = payload.buildMetaPurchaseEvent(ctx({ customerPhone: "abc" }), NOW).data[0].user_data;
+  assert.equal(junk.ph, undefined);
+  const none = payload.buildMetaPurchaseEvent(ctx(), NOW).data[0].user_data;
+  assert.equal(none.ph, undefined);
+  assert.ok(!JSON.stringify(local).includes("0803"), "raw phone must never appear in the payload");
+});
+
+await check("M14. native checkout purchases are tracked for catalog courses only, once per reference", () => {
+  const src = read("lib/native-purchase-tracking.ts");
+  assert.match(src, /catalogProductForCourse/);
+  assert.match(src, /tx\.status !== "success"/);
+  assert.match(src, /tx\.amount !== product\.expectedAmountKobo/);
+  assert.match(src, /purchase_tracking_sent_at/);
+  const webhook = read("app/api/webhooks/paystack/route.ts");
+  assert.match(webhook, /trackNativeCoursePurchase/);
+  const confirm = read("app/api/payments/confirm/route.ts");
+  assert.match(confirm, /trackNativeCoursePurchase/);
 });
 
 await check("M12. token and test code stay server-side", () => {

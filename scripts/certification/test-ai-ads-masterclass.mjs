@@ -268,7 +268,7 @@ await check("C1. Purchase event carries value, currency, product name, ID and ty
 });
 
 await check("C2. event_id is transaction based and matches the browser format", () => {
-  assert.equal(tracking.metaPurchaseEventId("T_mc_meta_001"), "purchase_T_mc_meta_001");
+  assert.equal(tracking.metaPurchaseEventId("T_mc_meta_001"), "T_mc_meta_001");
   const a = tracking.buildMetaPurchaseEvent(ctx, NOW).data[0].event_id;
   const b = tracking.buildMetaPurchaseEvent(ctx, NOW + 90).data[0].event_id;
   assert.equal(a, b, "a retry must reuse the same event_id so Meta deduplicates");
@@ -297,12 +297,17 @@ await check("C5. CAPI token env name is pixel specific and never a literal secre
   assert.match(source, /runtimeEnv\(metaCapiTokenEnvName/);
 });
 
-await check("C6. Purchase is sent only after verified fulfilment and a successful access email", () => {
+await check("C6. Purchase is sent only after verified fulfilment, and never gated on the access email", () => {
   const source = read("lib/paystack-external-fulfillment.ts");
-  const emailOk = source.indexOf("if (emailResult.sent) {");
-  const track = source.lastIndexOf("await trackPurchaseOnce({");
   const verifyGate = source.indexOf('verified.status !== "success"');
-  assert.ok(verifyGate > -1 && emailOk > verifyGate && track > emailOk, "tracking must follow verification and email");
+  const track = source.lastIndexOf("await trackPurchaseOnce({");
+  assert.ok(verifyGate > -1 && track > verifyGate, "tracking must follow verification");
+  const emailGate = source.indexOf("if (emailResult.sent) {");
+  assert.ok(emailGate > -1, "email outcome branch exists");
+  assert.ok(
+    source.slice(emailGate, track).includes("email_failed"),
+    "tracking runs after the email outcome is known, success or failure",
+  );
   assert.match(source, /externalMeta\?\.purchase_tracking_sent_at\) return/, "send once per transaction");
   assert.match(source, /deps\.trackPurchase\(/, "tracking runs only through the claim holder helper");
 });
