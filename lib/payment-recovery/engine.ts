@@ -969,6 +969,17 @@ export async function createRetryCheckout(db: Db, deps: RecoveryDeps, token: str
   }
   const product = await deps.loadProduct(group);
   if (!product || !product.available || !Number.isInteger(product.priceKobo) || !(product.priceKobo > 0)) {
+    // The catalog could not resolve this order's product as purchasable
+    // (a legacy group, or a course whose native-catalog availability flags
+    // differ — these orders came through the Paystack Payment Page, which
+    // never consults those flags). Never dead-end a valid email link on an
+    // error page: send the buyer to the product page, where they can pay,
+    // and leave an audit event. The price invariant is untouched — whenever
+    // the catalog resolves, the charge still comes from the catalog row.
+    if (group.course_id) {
+      await event(db, group.id, "retry_product_fallback", { course_id: group.course_id });
+      return { kind: "redirect", url: `${deps.siteUrl}/course/${group.course_id}` };
+    }
     return { kind: "error", code: "unavailable" };
   }
 
