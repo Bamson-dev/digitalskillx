@@ -155,8 +155,13 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     },
     loadProduct: async (group) => {
       const context = (group.product_context ?? {}) as Record<string, unknown>;
-      if (group.product_type === "course") {
-        const courseId = group.course_id ?? group.product_id;
+      if (group.product_type === "course" || group.product_type === "legacy") {
+        // Legacy groups (0060 backfill) resolve through their course link,
+        // exactly as fulfilBankTransfer below already treats them. Their
+        // product_id is a synthetic "legacy:<id>" value, never a course id,
+        // so only course_id can resolve them.
+        const courseId = group.product_type === "legacy" ? group.course_id : (group.course_id ?? group.product_id);
+        if (!courseId) return null;
         const { data } = await client
           .from("courses")
           .select("title, price_ngn, visibility, is_coming_soon, enrollment_type")

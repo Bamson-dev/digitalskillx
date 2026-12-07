@@ -1112,5 +1112,45 @@ await test("go-live C6: analytics payment states partition the order total; alre
   assert.equal(stats.emailsBounced, 1);
 });
 
+await test("go-live C7: retry link never dead-ends when the catalog cannot resolve the product", async () => {
+  // Product row missing entirely (loadProduct -> null): the buyer is sent to
+  // the product page to pay, not to the "unavailable" error page, and no
+  // Paystack transaction is created from the stored order row.
+  const h = harness({ verify: () => ok("abandoned") });
+  h.deps.loadProduct = async () => null;
+  await h.start("ref_fb_null");
+  const r = await engine.createRetryCheckout(h.db, h.deps, h.group().retry_token);
+  assert.equal(r.kind, "redirect");
+  assert.equal(r.url, `https://www.digitalskillx.com/course/${COURSE}`);
+  assert.equal(h.calls.init.length, 0, "no Paystack init on the fallback path");
+  assert.equal(h.calls.pendingTx.length, 0, "no pending transaction on the fallback path");
+  const kinds = h.db.t("payment_recovery_events").map((e) => e.kind);
+  assert.ok(kinds.includes("retry_product_fallback"), "fallback leaves an audit event");
+
+  // Product present but not purchasable through the native catalog
+  // (available=false — e.g. enrollment flags differ): same graceful fallback.
+  const h2 = harness({ verify: () => ok("abandoned"), product: { title: "AI Ads Automation Masterclass", priceKobo: PRICE, available: false } });
+  await h2.start("ref_fb_unavail");
+  const r2 = await engine.createRetryCheckout(h2.db, h2.deps, h2.group().retry_token);
+  assert.equal(r2.kind, "redirect");
+  assert.equal(r2.url, `https://www.digitalskillx.com/course/${COURSE}`);
+  assert.equal(h2.calls.init.length, 0);
+
+  // No course link at all (legacy-shaped group): nothing to fall back to, so
+  // the original unavailable error is preserved.
+  const h3 = harness({ verify: () => ok("abandoned") });
+  h3.deps.loadProduct = async () => null;
+  await h3.start("ref_fb_legacy");
+  h3.db.t("payment_recovery_groups")[0].course_id = null;
+  const r3 = await engine.createRetryCheckout(h3.db, h3.deps, h3.group().retry_token);
+  assert.equal(r3.kind, "error");
+  assert.equal(r3.code, "unavailable");
+
+  // Server-side resolver treats legacy groups like course groups (static:
+  // server.ts needs the live DB, so assert the branch exists alongside the
+  // fulfilBankTransfer legacy handling).
+  assert.match(src("lib/payment-recovery/server.ts"), /group\.product_type === "course" \|\| group\.product_type === "legacy"/);
+});
+
 console.log(`\n${passed} payment recovery tests passed`);
 if (process.exitCode) process.exit(process.exitCode);
