@@ -30,7 +30,7 @@ USD learning-path certificate checkout is not captured by this recovery flow.
    - If the customer already owns the product outside the group (a prior successful transaction or an enrollment, matched by `isAlreadyPaid`), the group is closed as `closed_already_owned` instead: recovery email stops, but the group's `payment_status` keeps the status Paystack verified for its own attempts, no `paid`/`recovered` event is written, and analytics never count the close as a recovered order or revenue.
 4. Paystack `charge.success` webhooks remain the immediate success signal. Payment Page purchases continue through the existing external fulfilment and access-email flow. Recovery reconciliation provides a second check for Payment Page attempts already imported.
 5. Every recovery email includes a new Paystack retry link. Opening the link only displays the order. The buyer must press the button before the system creates a fresh transaction reference. Before retry, the server reloads the current price from the course, bundle, offer, digital product or certificate record. The browser and stored recovery amount never determine the Paystack charge.
-6. The sequence sends at most seven emails over five days. Each message has an idempotency key. Emails only send between 08:30 and 20:00 Africa/Lagos, with at least two hours between sends. Payment, opt-out, bounce, complaint and suppression stop the sequence.
+6. The sequence sends at most fifteen emails over twelve days. Each message has an idempotency key. Emails only send between 08:30 and 20:00 Africa/Lagos, with at least two hours between sends. Payment, opt-out, bounce, complaint and suppression stop the sequence.
 7. The Resend webhook records delivery, delay, bounce, complaint, failure and suppression events.
 
 ## Customer payment options
@@ -112,18 +112,30 @@ Admin actions require `requireAdmin()` and write to `audit_logs`.
 - Recovered order: paid by verified Paystack transaction or admin-confirmed bank transfer after at least one recovery email.
 - Recovery revenue: verified amount from recovered orders only.
 
-## Seven-email sequence
+## Fifteen-email sequence
 
-Hours count from the first recovery email.
+Hours count from the first recovery email. Every email also carries an
+"OR PAY DIRECTLY TO OUR ACCOUNT" section with the OPay transfer details from
+`RECOVERY_BUSINESS`, between the Paystack button and the WhatsApp help
+section. Steps 3 (`help_12h`) and 9 (`reminder_144h`) include the student
+result screenshots hosted under `public/images/recovery/`.
 
 | # | Step | After first email | Subject |
 | --- | --- | --- | --- |
 | 1 | `initial` | 0 | Your {product} payment is not complete |
-| 2 | `followup_3h` | 3 hours | Would you like to try your payment again? |
-| 3 | `help_12h` | 12 hours | You can still complete your {product} purchase |
-| 4 | `reminder_24h` | 24 hours | Still interested in {product}? |
-| 5 | `reminder_48h` | 48 hours | Need help completing your payment? |
-| 6 | `reminder_72h` | 72 hours | Your {product} order is still incomplete |
-| 7 | `final_120h` | 120 hours | Last reminder about your {product} checkout |
+| 2 | `followup_3h` | 3 hours | Try a different payment method |
+| 3 | `help_12h` | 12 hours | Here is what is waiting for you inside {product} |
+| 4 | `reminder_24h` | 24 hours | Stop paying for bad ad results |
+| 5 | `reminder_48h` | 48 hours | You do not need to be technical for this |
+| 6 | `reminder_72h` | 72 hours | Chidera spent less than $2 and sold a $142 course |
+| 7 | `reminder_96h` | 96 hours | Full refund if it does not work. No questions. |
+| 8 | `reminder_120h` | 120 hours | What your life looks like when ads run themselves |
+| 9 | `reminder_144h` | 144 hours | Bimpe made over $645 in two days |
+| 10 | `reminder_168h` | 168 hours | What is stopping you? |
+| 11 | `reminder_192h` | 192 hours | You are still doing manually what AI can do automatically |
+| 12 | `reminder_216h` | 216 hours | This price closes tonight at midnight |
+| 13 | `reminder_240h` | 240 hours | Midnight is hours away |
+| 14 | `reminder_264h` | 264 hours | Last hours at {amount} |
+| 15 | `final_288h` | 288 hours | Last reminder — price changes tonight |
 
 The first email follows the confirmed failure or abandonment delay. Recovery stops after the final email, payment, opt-out, bounce, complaint or suppression. Retries do not restart the sequence.
