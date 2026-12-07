@@ -39,13 +39,24 @@ export async function POST(request: NextRequest) {
     if (!reference) return jsonError("Payment reference is required.", 400);
 
     const admin = await createAdminClientAsync();
-    const { data: tx } = await admin
+    const fullTx = await admin
       .from("transactions")
-      .select("student_id, course_id, status, paystack_data")
+      .select("student_id, course_id, status, paystack_data, provider_data")
       .eq("reference", reference)
       .maybeSingle();
+    // Pre-0064 fallback: provider_data column does not exist yet.
+    const { data: tx } = fullTx.error
+      ? await admin
+          .from("transactions")
+          .select("student_id, course_id, status, paystack_data")
+          .eq("reference", reference)
+          .maybeSingle()
+      : fullTx;
 
     if (!tx) return jsonError("Payment record not found.", 404);
+    // Bachs transactions carry their checkout details in provider_data.
+    const txProviderData =
+      (tx as { provider_data?: unknown }).provider_data ?? tx.paystack_data;
 
     if (body.courseId && tx.course_id && tx.course_id !== body.courseId) {
       return jsonError("Payment does not match this course.", 400);
@@ -57,7 +68,7 @@ export async function POST(request: NextRequest) {
       data: { user },
     } = await supabase.auth.getUser();
 
-    const checkoutDetails = readPendingCheckoutDetails(tx.paystack_data);
+    const checkoutDetails = readPendingCheckoutDetails(txProviderData);
     const bindingEmail =
       checkoutDetails.checkout_email ||
       (user?.email?.trim().toLowerCase() ?? "");

@@ -17,6 +17,9 @@ import { runAutomations } from "@/lib/automation";
 import { secureLog } from "@/lib/secure-log";
 import type { Json } from "@/types/database";
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
+import { bachsConfigured } from "@/lib/env-bachs";
+import { generateBachsReference } from "@/lib/payments/bachs-core";
+import { createBachsCheckoutSession } from "@/lib/payments/bachs";
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
@@ -44,6 +47,7 @@ export async function POST(request: NextRequest) {
       phone?: string;
       completedLessonNumbers?: string[];
       attribution?: Record<string, string>;
+      provider?: string;
     };
     try {
       body = await request.json();
@@ -53,6 +57,19 @@ export async function POST(request: NextRequest) {
 
     if (!body.courseId && !body.offerId && !body.bundleId && !body.learningPathId) {
       return jsonError("courseId, offerId, bundleId, or learningPathId is required", 400);
+    }
+
+    // Payment provider choice (dual gateway, migration 0064). Default keeps
+    // the historical Paystack behaviour byte-for-byte. Bachs is offered for
+    // native course checkout only in this release; bundle/offer/certificate
+    // checkouts stay Paystack until their adapters are verified separately.
+    const provider: "paystack" | "bachs" =
+      body.provider === "bachs" ? "bachs" : "paystack";
+    if (body.provider !== undefined && body.provider !== "paystack" && body.provider !== "bachs") {
+      return jsonError("Unknown payment provider.", 400);
+    }
+    if (provider === "bachs" && (body.offerId || body.bundleId || body.learningPathId)) {
+      return jsonError("Bachs checkout is available for individual courses only.", 400);
     }
 
     /** Optional sales attribution — string-only, never secrets/cards. */
@@ -264,7 +281,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (!(await paystackConfigured())) {
+    if (provider === "bachs") {
+      if (!(await bachsConfigured())) {
+        return jsonError(
+          "Bachs is not configured. Set BACHS_SECRET_KEY in Coolify Runtime and redeploy.",
+          503,
+        );
+      }
+    } else if (!(await paystackConfigured())) {
       return jsonError(
         "Paystack is not configured. Save your Paystack secret key under Admin → Settings → Integrations, then open any admin page once (or redeploy with PAYSTACK_SECRET_KEY in Coolify Runtime).",
         503,
@@ -320,15 +344,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const reference = generateReference();
+    const reference = provider === "bachs" ? generateBachsReference() : generateReference();
     const storeCheckoutDetails = !studentIdForEnrollment || !profile?.email;
 
-    const paystackDataBase: Record<string, string> = {
+    const providerDataBase: Record<string, string> = {
       ...attribution,
     };
     if (storeCheckoutDetails) {
-      paystackDataBase.checkout_email = checkoutEmail;
-      paystackDataBase.checkout_full_name = checkoutName;
+      providerDataBase.checkout_email = checkoutEmail;
+      providerDataBase.checkout_full_name = checkoutName;
     }
 
     const { error: txError } = await admin.from("transactions").insert({
@@ -338,8 +362,16 @@ export async function POST(request: NextRequest) {
       currency: "NGN",
       reference,
       status: "pending",
-      ...(Object.keys(paystackDataBase).length
-        ? { paystack_data: paystackDataBase as Json }
+      provider,
+      // Generic payload for both providers; Paystack also keeps paystack_data
+      // during the transition (webhook/recovery/tracking readers still use it).
+      ...(Object.keys(providerDataBase).length
+        ? {
+            provider_data: providerDataBase as Json,
+            ...(provider === "paystack"
+              ? { paystack_data: providerDataBase as Json }
+              : {}),
+          }
         : {}),
     });
 
@@ -356,7 +388,10 @@ export async function POST(request: NextRequest) {
     // Best-effort, never blocks checkout. Price and product come from the course row above.
     const checkoutPhone =
       typeof body.phone === "string" ? body.phone.replace(/[^\d+]/g, "").slice(0, 20) || null : null;
-    await captureCheckoutAttempt(admin, {
+    // Payment recovery is Paystack-verified end to end; Bachs attempts are
+    // not captured into it (a Bachs checkout must never trigger a Paystack
+    // retry email). Bachs abandonment handling is the pending tx itself.
+    if (provider === "paystack") await captureCheckoutAttempt(admin, {
       reference,
       email: checkoutEmail,
       fullName: checkoutName,
@@ -378,17 +413,45 @@ export async function POST(request: NextRequest) {
       metadata.student_id = studentIdForEnrollment;
     }
 
-    let init;
+    let authorizationUrl: string;
     try {
-      init = await initializeTransaction({
-        email: checkoutEmail,
-        amountMinor: chargeAmount,
-        currency: "NGN",
-        reference,
-        callbackUrl: `${siteUrl()}/course/${course.id}?payment=success`,
-        metadata,
-        customerName: checkoutName,
-      });
+      if (provider === "bachs") {
+        const session = await createBachsCheckoutSession({
+          reference,
+          customerName: checkoutName,
+          customerEmail: checkoutEmail,
+          amountMinor: chargeAmount,
+          currency: "NGN",
+          courseTitle: course.title,
+          // The return handler reads ?reference= and confirms server-side;
+          // the redirect itself is never treated as proof of payment.
+          successUrl: `${siteUrl()}/course/${course.id}?payment=success&reference=${reference}`,
+          cancelUrl: `${siteUrl()}/course/${course.id}`,
+        });
+        // Verification later re-reads this session id from Bachs, so it must
+        // be persisted on the transaction before the buyer leaves.
+        await admin
+          .from("transactions")
+          .update({
+            provider_data: {
+              ...providerDataBase,
+              bachs_checkout_id: session.id,
+            } as Json,
+          })
+          .eq("reference", reference);
+        authorizationUrl = session.url;
+      } else {
+        const init = await initializeTransaction({
+          email: checkoutEmail,
+          amountMinor: chargeAmount,
+          currency: "NGN",
+          reference,
+          callbackUrl: `${siteUrl()}/course/${course.id}?payment=success`,
+          metadata,
+          customerName: checkoutName,
+        });
+        authorizationUrl = init.authorization_url;
+      }
     } catch (err) {
       await admin
         .from("transactions")
@@ -399,8 +462,9 @@ export async function POST(request: NextRequest) {
     }
 
     const response = NextResponse.json({
-      authorizationUrl: init.authorization_url,
+      authorizationUrl,
       reference,
+      provider,
     });
     response.cookies.set(
       CHECKOUT_REF_COOKIE,
