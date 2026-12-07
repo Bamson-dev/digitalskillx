@@ -546,31 +546,49 @@ await test("12. security: signatures, secrets, admin guards, server-side price",
 
 const lagosHour = (ms) => ((new Date(ms).getUTCHours() + 1) % 24) + new Date(ms).getUTCMinutes() / 60;
 
-await test("seven emails over five days, simulated clock, Lagos quiet hours", async () => {
+await test("fifteen emails over twelve days, simulated clock, Lagos quiet hours", async () => {
   const h = harness({ verify: () => ok("failed"), env: { PAYMENT_RECOVERY_WINDOW_START_MINUTES: "510", PAYMENT_RECOVERY_WINDOW_END_MINUTES: "1200" } });
   await h.start("ref_seven");
   const t0 = h.now();
   const sentAt = [];
-  for (let i = 0; i < 14 * 24 * 12; i++) {
+  for (let i = 0; i < 21 * 24 * 12; i++) {
     const before = h.calls.emails.length;
     await h.cycle();
     if (h.calls.emails.length > before) sentAt.push(h.now());
     h.advance(5 * MIN);
   }
-  assert.equal(h.calls.emails.length, 7, "exactly seven emails");
+  assert.equal(h.calls.emails.length, 15, "exactly fifteen emails");
+  // The queued steps, in order, straight from the message rows.
+  const steps = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
+  assert.deepEqual(steps, [
+    "initial", "followup_3h", "help_12h", "reminder_24h", "reminder_48h",
+    "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h",
+    "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h",
+    "reminder_264h", "final_288h",
+  ]);
   const subjects = h.calls.emails.map((e) => e.subject);
-  assert.equal(new Set(subjects).size, 7, "seven distinct subjects");
-  assert.equal(subjects[0], "Your AI Ads Automation Masterclass payment is not complete");
-  assert.equal(subjects[1], "Would you like to try your payment again?");
-  assert.equal(subjects[2], "You can still complete your AI Ads Automation Masterclass purchase");
-  assert.equal(subjects[3], "Still interested in AI Ads Automation Masterclass?");
-  assert.equal(subjects[4], "Need help completing your payment?");
-  assert.equal(subjects[5], "Your AI Ads Automation Masterclass order is still incomplete");
-  assert.equal(subjects[6], "Last reminder about your AI Ads Automation Masterclass checkout");
-  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 7, "seven distinct bodies");
+  assert.equal(new Set(subjects).size, 15, "fifteen distinct subjects");
+  assert.deepEqual(subjects, [
+    "Your AI Ads Automation Masterclass payment is not complete",
+    "Try a different payment method",
+    "Here is what is waiting for you inside AI Ads Automation Masterclass",
+    "Stop paying for bad ad results",
+    "You do not need to be technical for this",
+    "Chidera spent less than $2 and sold a $142 course",
+    "Full refund if it does not work. No questions.",
+    "What your life looks like when ads run themselves",
+    "Bimpe made over $645 in two days",
+    "What is stopping you?",
+    "You are still doing manually what AI can do automatically",
+    "This price closes tonight at midnight",
+    "Midnight is hours away",
+    "Last hours at ₦14,999",
+    "Last reminder — price changes tonight",
+  ]);
+  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 15, "fifteen distinct bodies");
   const keys = h.calls.emails.map((e) => e.idempotencyKey);
-  assert.equal(new Set(keys).size, 7, "unique idempotency key per message");
-  const offsetsH = [0, 3, 12, 24, 48, 72, 120];
+  assert.equal(new Set(keys).size, 15, "unique idempotency key per message");
+  const offsetsH = [0, 3, 12, 24, 48, 72, 96, 120, 144, 168, 192, 216, 240, 264, 288];
   const first = sentAt[0];
   assert.ok(first - t0 >= 10 * MIN && first - t0 < 25 * MIN, "first email about 10 minutes after verified failure");
   sentAt.forEach((at, i) => {
@@ -581,9 +599,78 @@ await test("seven emails over five days, simulated clock, Lagos quiet hours", as
   });
   assert.match(h.calls.emails[0].html, /COMPLETE MY PAYMENT/);
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
-  assert.match(h.calls.emails[6].html, /last automated reminder/);
+  // Every email carries the direct-transfer (OPay) section in the shell.
+  for (const [i, e] of h.calls.emails.entries()) {
+    assert.match(e.html, /OR PAY DIRECTLY TO OUR ACCOUNT/, `email ${i + 1} has the OPay section`);
+    assert.match(e.html, /Bank: OPay/, `email ${i + 1} names OPay`);
+    assert.match(e.html, /Account Number: 9067285890/, `email ${i + 1} has the account number`);
+    assert.match(e.html, /Account Name: Bamidele Oyelami/, `email ${i + 1} has the account name`);
+    assert.match(e.html, /SEND PAYMENT PROOF ON WHATSAPP/, `email ${i + 1} has the proof button`);
+    assert.ok(
+      e.html.indexOf("PAY ONLINE") < e.html.indexOf("OR PAY DIRECTLY TO OUR ACCOUNT") &&
+        e.html.indexOf("OR PAY DIRECTLY TO OUR ACCOUNT") < e.html.indexOf("NEED HELP? CONTACT US ON WHATSAPP"),
+      `email ${i + 1} has the OPay section between Paystack and WhatsApp help`,
+    );
+  }
+  // Result images: step 3 shows all four students, step 9 shows Bimpe only,
+  // step 6 (Chidera, text-only) shows none.
+  const IMG = "https://www.digitalskillx.com/images/recovery";
+  for (const f of ["bimpe-result.jpg", "emkay-result.jpg", "divine-result.jpg", "fiance-result.jpg"]) {
+    assert.match(h.calls.emails[2].html, new RegExp(`${IMG}/${f}`), `step 3 includes ${f}`);
+  }
+  assert.match(h.calls.emails[8].html, new RegExp(`${IMG}/bimpe-result\\.jpg`), "step 9 includes Bimpe's image");
+  assert.doesNotMatch(h.calls.emails[8].html, /emkay-result|divine-result|fiance-result/, "step 9 includes only Bimpe's image");
+  assert.doesNotMatch(h.calls.emails[5].html, /images\/recovery/, "step 6 (Chidera) has no image");
+  assert.match(h.calls.emails[14].html, /last automated message/);
   assert.equal(h.group().payment_status, "expired");
   assert.equal(h.group().is_open, false);
+});
+
+await test("in-flight groups from the seven-email sequence transition without repeats or restarts", async () => {
+  // Scenario A: a group that had reached reminder_48h under the old sequence
+  // continues at reminder_72h and runs to final_288h — no step repeated, the
+  // initial email never re-sent.
+  const h = harness({ verify: () => ok("failed") });
+  await h.start("ref_mid15");
+  await failThenEmail(h);
+  const g = h.group();
+  const sentSteps = ["initial", "followup_3h", "help_12h", "reminder_24h", "reminder_48h"];
+  for (const step of sentSteps.slice(1)) {
+    h.db.t("payment_recovery_messages").push({ id: `seed_${step}`, group_id: g.id, step, manual_seq: 0, status: "sent", to_email: g.customer_email });
+  }
+  Object.assign(g, {
+    last_email_step: "reminder_48h",
+    emails_sent: 5,
+    recovery_status: "in_progress",
+    next_message_at: new Date(h.now()).toISOString(),
+  });
+  const before = h.calls.emails.length;
+  for (let i = 0; i < 400 && h.calls.emails.length < before + 10; i++) {
+    await h.cycle();
+    h.advance(3 * HOUR);
+  }
+  const continued = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
+  assert.deepEqual(continued, [...sentSteps, "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h", "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h", "reminder_264h", "final_288h"]);
+  assert.equal(h.calls.emails.length, before + 10, "ten more emails, none repeated");
+  assert.equal(h.calls.emails[before].subject, "Chidera spent less than $2 and sold a $142 course", "resumes at the new step 6");
+
+  // Scenario B: a group that already received the old final email
+  // (last_email_step final_120h) never restarts the sequence.
+  const h2 = harness({ verify: () => ok("failed") });
+  await h2.start("ref_legacyfinal");
+  await failThenEmail(h2);
+  const g2 = h2.group();
+  Object.assign(g2, {
+    last_email_step: "final_120h",
+    emails_sent: 7,
+    recovery_status: "in_progress",
+    next_message_at: new Date(h2.now()).toISOString(),
+  });
+  await h2.cycle();
+  h2.advance(24 * HOUR);
+  await h2.cycle();
+  assert.equal(h2.calls.emails.length, 1, "no further email after the legacy final step");
+  assert.equal(g2.recovery_status, "completed", "legacy-final group completes instead of restarting");
 });
 
 await test("after downtime overdue emails are spaced, never sent together", async () => {
@@ -749,11 +836,17 @@ await test("Payment Page importer preserves gateway source, product attribution 
   assert.match(migration, /'payment_page'/);
 });
 
-await test("bank transfer remains disabled until the receiving account name is confirmed", async () => {
+await test("bank transfer is enabled with the owner's confirmed OPay account", async () => {
   const config = src("lib/payment-recovery/config.ts");
   const template = src("lib/payment-recovery/templates.ts");
   const detail = src("app/(admin)/admin/(panel)/payment-recovery/[id]/page.tsx");
-  assert.match(config, /bankTransferEnabled: false/);
+  // The receiving account the old guard waited for is now confirmed by the
+  // owner (OPay 9067285890, Bamidele Oyelami) and printed in every email.
+  assert.match(config, /bankTransferEnabled: true/);
+  assert.match(config, /bankName: "OPay"/);
+  assert.match(config, /bankAccountNumber: "9067285890"/);
+  assert.match(config, /bankAccountName: "Bamidele Oyelami"/);
+  assert.match(template, /RECOVERY_BUSINESS\.bankAccountNumber/, "the email section renders the configured account");
   assert.doesNotMatch(template, /RECOVERY_BUSINESS\.accountName/);
   assert.doesNotMatch(template, /0125912341/);
   assert.match(detail, /RECOVERY_BUSINESS\.bankTransferEnabled/);

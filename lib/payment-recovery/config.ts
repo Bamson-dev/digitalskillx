@@ -5,7 +5,10 @@
 
 export const RECOVERY_BUSINESS = {
   name: "DigitalSkillX",
-  bankTransferEnabled: false,
+  bankTransferEnabled: true,
+  bankName: "OPay",
+  bankAccountNumber: "9067285890",
+  bankAccountName: "Bamidele Oyelami",
   whatsappLocal: "09023986992",
   whatsappIntl: "2349023986992",
   timezone: "Africa/Lagos",
@@ -16,7 +19,7 @@ export type RecoveryConfig = {
   enabled: boolean;
   failedDelayMs: number;
   abandonedDelayMs: number;
-  /** Hours after the first email for emails 2..7. Fixed schedule, see RECOVERY_SEQUENCE. */
+  /** Hours after the first email for emails 2..15. Fixed schedule, see RECOVERY_SEQUENCE. */
   sequenceOffsetsMs: number[];
   /** Minimum gap between two emails, so overdue sends after downtime never burst. */
   minGapMs: number;
@@ -48,8 +51,10 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /**
- * Seven emails for one incomplete order, over five days. Hours count from the
- * first recovery email. Step names are stored in payment_recovery_messages.
+ * Fifteen emails for one incomplete order, over twelve days. Hours count from
+ * the first recovery email. Step names are stored in payment_recovery_messages.
+ * The first six step names are unchanged from the old seven-email sequence, so
+ * groups already mid-sequence keep their position by name (see engine.ts).
  */
 export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
@@ -58,7 +63,15 @@ export const RECOVERY_SEQUENCE = [
   { step: "reminder_24h", afterInitialHours: 24 },
   { step: "reminder_48h", afterInitialHours: 48 },
   { step: "reminder_72h", afterInitialHours: 72 },
-  { step: "final_120h", afterInitialHours: 120 },
+  { step: "reminder_96h", afterInitialHours: 96 },
+  { step: "reminder_120h", afterInitialHours: 120 },
+  { step: "reminder_144h", afterInitialHours: 144 },
+  { step: "reminder_168h", afterInitialHours: 168 },
+  { step: "reminder_192h", afterInitialHours: 192 },
+  { step: "reminder_216h", afterInitialHours: 216 },
+  { step: "reminder_240h", afterInitialHours: 240 },
+  { step: "reminder_264h", afterInitialHours: 264 },
+  { step: "final_288h", afterInitialHours: 288 },
 ] as const;
 
 export type RecoverySequenceStep = (typeof RECOVERY_SEQUENCE)[number]["step"];

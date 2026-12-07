@@ -685,10 +685,14 @@ export async function reconcileAttempts(db: Db, deps: RecoveryDeps, limit?: numb
 function sequenceIndex(step: string | null | undefined) {
   if (!step || step === "manual") return step === "manual" ? 0 : -1;
   if (step === "final_48h") return 4; // legacy three-email sequence
+  // Legacy final step of the seven-email sequence. Those groups were told
+  // reminders had ended, so treat the step as sequence-complete: the next
+  // lookup returns null instead of restarting the fifteen-email sequence.
+  if (step === "final_120h") return RECOVERY_SEQUENCE.length - 1;
   return RECOVERY_SEQUENCE.findIndex((s) => s.step === step);
 }
 
-/** Next email in the seven-email sequence, or null after the last one. */
+/** Next email in the fifteen-email sequence, or null after the last one. */
 function nextStep(group: Group, _cfg: RecoveryConfig): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
   const idx = sequenceIndex(group.last_email_step);
@@ -824,7 +828,7 @@ async function deliver(
       const at = scheduleAfter(step, initialMs, now, deps.config);
       return at === null ? null : iso(Math.max(at, now));
     })();
-    const finished = step === "final_120h" || (step !== "manual" && next === null);
+    const finished = step === "final_288h" || (step !== "manual" && next === null);
     await updateGroup(
       db,
       group.id,
