@@ -4,7 +4,12 @@ import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { fetchPublishedCourseById } from "@/lib/published-courses";
 import { initializeTransaction, generateReference, paystackConfigured } from "@/lib/paystack";
-import { isCourseFree, nairaToKobo, type CurrencyCode } from "@/lib/currency";
+import {
+  isCatalogCourseFree,
+  isCourseFree,
+  nairaToKobo,
+  type CurrencyCode,
+} from "@/lib/currency";
 import { siteUrl } from "@/lib/org";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import {
@@ -17,6 +22,13 @@ import { runAutomations } from "@/lib/automation";
 import { secureLog } from "@/lib/secure-log";
 import type { Json } from "@/types/database";
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
+import { bachsConfigured } from "@/lib/env-bachs";
+import {
+  generateBachsReference,
+  resolveGatewayRoute,
+  type GatewayRoute,
+} from "@/lib/payments/bachs-core";
+import { createBachsCheckoutSession } from "@/lib/payments/bachs";
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
@@ -44,6 +56,7 @@ export async function POST(request: NextRequest) {
       phone?: string;
       completedLessonNumbers?: string[];
       attribution?: Record<string, string>;
+      provider?: string;
     };
     try {
       body = await request.json();
@@ -53,6 +66,22 @@ export async function POST(request: NextRequest) {
 
     if (!body.courseId && !body.offerId && !body.bundleId && !body.learningPathId) {
       return jsonError("courseId, offerId, bundleId, or learningPathId is required", 400);
+    }
+
+    // Dual gateway (migration 0064): the gateway is decided by CURRENCY,
+    // not by buyer preference — Paystack = NGN only, Bachs = USD only
+    // (see resolveGatewayRoute in lib/payments/bachs-core.ts, applied to
+    // course checkouts below once the course row is loaded). What is
+    // validated here, before any product branch runs: the provider string
+    // itself, and that Bachs never attaches to bundle/offer/certificate
+    // checkouts (those stay Paystack in this release).
+    const provider: "paystack" | "bachs" =
+      body.provider === "bachs" ? "bachs" : "paystack";
+    if (body.provider !== undefined && body.provider !== "paystack" && body.provider !== "bachs") {
+      return jsonError("Unknown payment provider.", 400);
+    }
+    if (provider === "bachs" && (body.offerId || body.bundleId || body.learningPathId)) {
+      return jsonError("Bachs checkout is available for individual courses only.", 400);
     }
 
     /** Optional sales attribution — string-only, never secrets/cards. */
@@ -66,10 +95,12 @@ export async function POST(request: NextRequest) {
     }
 
     const requestedCurrency: CurrencyCode = body.currency === "USD" ? "USD" : "NGN";
-    // Learning-path certificates may use fixed regional USD when Paystack USD is enabled.
-    // All other commerce stays NGN-only until global USD support ships.
-    if (requestedCurrency === "USD" && !body.learningPathId) {
-      return jsonError("USD payments are not available yet", 400);
+    // USD course purchases route to Bachs (resolved against the course row
+    // below). Learning-path certificates keep their existing fixed regional
+    // USD Paystack path; bundles/offers stay NGN-only, so a USD request
+    // against them is rejected explicitly instead of silently downgraded.
+    if (requestedCurrency === "USD" && !body.learningPathId && (body.offerId || body.bundleId)) {
+      return jsonError("Dollar (USD) payments are available for individual courses only.", 400);
     }
 
     await bootstrapRuntimeSecrets();
@@ -176,7 +207,28 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (isCourseFree(course, "NGN")) {
+    // Currency → gateway routing for PAID course checkout. `price_usd` is
+    // an independent stored price (set per course in admin): a USD buyer
+    // is charged exactly that amount via Bachs; it is never derived from
+    // the naira price. Fully-free courses (no price in either currency)
+    // skip routing entirely and keep the historical free-enrol flow.
+    let gatewayRoute: GatewayRoute | null = null;
+    if (!isCatalogCourseFree(course)) {
+      const needsBachs = provider === "bachs" || requestedCurrency === "USD";
+      gatewayRoute = resolveGatewayRoute({
+        provider: body.provider,
+        currency: requestedCurrency,
+        priceUsd: course.price_usd,
+        bachsConfigured: needsBachs ? await bachsConfigured() : false,
+      });
+      if (!gatewayRoute.ok) {
+        return jsonError(gatewayRoute.error, gatewayRoute.status);
+      }
+    }
+    const activeProvider: "paystack" | "bachs" = gatewayRoute?.provider ?? "paystack";
+    const chargeCurrency: CurrencyCode = gatewayRoute?.currency ?? "NGN";
+
+    if (activeProvider !== "bachs" && isCourseFree(course, "NGN")) {
       if (canonicalStudentId) {
         const { error: enrollError } = await admin.from("enrollments").insert({
           student_id: canonicalStudentId,
@@ -264,14 +316,21 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (!(await paystackConfigured())) {
+    // Bachs availability was already enforced by resolveGatewayRoute (503
+    // with a buyer-facing message). Paystack keeps its existing check.
+    if (activeProvider === "paystack" && !(await paystackConfigured())) {
       return jsonError(
         "Paystack is not configured. Save your Paystack secret key under Admin → Settings → Integrations, then open any admin page once (or redeploy with PAYSTACK_SECRET_KEY in Coolify Runtime).",
         503,
       );
     }
 
-    const chargeAmount = nairaToKobo(course.price_ngn);
+    // Minor units of the ROUTED currency: kobo from price_ngn for
+    // Paystack, cents from the course's stored price_usd for Bachs.
+    const chargeAmount =
+      gatewayRoute?.provider === "bachs"
+        ? gatewayRoute.amountMinor
+        : nairaToKobo(course.price_ngn);
     if (chargeAmount <= 0) {
       return jsonError("Course price is not set.", 400);
     }
@@ -320,26 +379,37 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const reference = generateReference();
+    const reference = activeProvider === "bachs" ? generateBachsReference() : generateReference();
     const storeCheckoutDetails = !studentIdForEnrollment || !profile?.email;
 
-    const paystackDataBase: Record<string, string> = {
+    const providerDataBase: Record<string, string> = {
       ...attribution,
     };
     if (storeCheckoutDetails) {
-      paystackDataBase.checkout_email = checkoutEmail;
-      paystackDataBase.checkout_full_name = checkoutName;
+      providerDataBase.checkout_email = checkoutEmail;
+      providerDataBase.checkout_full_name = checkoutName;
     }
 
     const { error: txError } = await admin.from("transactions").insert({
       student_id: studentIdForEnrollment,
       course_id: course.id,
       amount: chargeAmount,
-      currency: "NGN",
+      // The routed currency is recorded on the row (NGN for Paystack,
+      // USD for Bachs); fulfilment validates the verified payment against
+      // exactly this amount + currency.
+      currency: chargeCurrency,
       reference,
       status: "pending",
-      ...(Object.keys(paystackDataBase).length
-        ? { paystack_data: paystackDataBase as Json }
+      provider: activeProvider,
+      // Generic payload for both providers; Paystack also keeps paystack_data
+      // during the transition (webhook/recovery/tracking readers still use it).
+      ...(Object.keys(providerDataBase).length
+        ? {
+            provider_data: providerDataBase as Json,
+            ...(activeProvider === "paystack"
+              ? { paystack_data: providerDataBase as Json }
+              : {}),
+          }
         : {}),
     });
 
@@ -356,7 +426,10 @@ export async function POST(request: NextRequest) {
     // Best-effort, never blocks checkout. Price and product come from the course row above.
     const checkoutPhone =
       typeof body.phone === "string" ? body.phone.replace(/[^\d+]/g, "").slice(0, 20) || null : null;
-    await captureCheckoutAttempt(admin, {
+    // Payment recovery is Paystack-verified end to end; Bachs attempts are
+    // not captured into it (a Bachs checkout must never trigger a Paystack
+    // retry email). Bachs abandonment handling is the pending tx itself.
+    if (activeProvider === "paystack") await captureCheckoutAttempt(admin, {
       reference,
       email: checkoutEmail,
       fullName: checkoutName,
@@ -369,7 +442,7 @@ export async function POST(request: NextRequest) {
 
     const metadata: Record<string, string> = {
       course_id: course.id,
-      currency: "NGN",
+      currency: chargeCurrency,
       buyer_email: checkoutEmail,
       buyer_full_name: checkoutName,
       ...attribution,
@@ -378,17 +451,47 @@ export async function POST(request: NextRequest) {
       metadata.student_id = studentIdForEnrollment;
     }
 
-    let init;
+    let authorizationUrl: string;
     try {
-      init = await initializeTransaction({
-        email: checkoutEmail,
-        amountMinor: chargeAmount,
-        currency: "NGN",
-        reference,
-        callbackUrl: `${siteUrl()}/course/${course.id}?payment=success`,
-        metadata,
-        customerName: checkoutName,
-      });
+      if (activeProvider === "bachs") {
+        const session = await createBachsCheckoutSession({
+          reference,
+          customerName: checkoutName,
+          customerEmail: checkoutEmail,
+          amountMinor: chargeAmount,
+          // Routing guarantees this branch is USD-only (priced from the
+          // course's stored price_usd at exactly the recorded tx amount).
+          currency: "USD",
+          courseTitle: course.title,
+          // The return handler reads ?reference= and confirms server-side;
+          // the redirect itself is never treated as proof of payment.
+          successUrl: `${siteUrl()}/course/${course.id}?payment=success&reference=${reference}`,
+          cancelUrl: `${siteUrl()}/course/${course.id}`,
+        });
+        // Verification later re-reads this session id from Bachs, so it must
+        // be persisted on the transaction before the buyer leaves.
+        await admin
+          .from("transactions")
+          .update({
+            provider_data: {
+              ...providerDataBase,
+              bachs_checkout_id: session.id,
+            } as Json,
+          })
+          .eq("reference", reference);
+        authorizationUrl = session.url;
+      } else {
+        const init = await initializeTransaction({
+          email: checkoutEmail,
+          amountMinor: chargeAmount,
+          currency: "NGN",
+          reference,
+          callbackUrl: `${siteUrl()}/course/${course.id}?payment=success`,
+          metadata,
+          customerName: checkoutName,
+        });
+        authorizationUrl = init.authorization_url;
+      }
     } catch (err) {
       await admin
         .from("transactions")
@@ -399,8 +502,9 @@ export async function POST(request: NextRequest) {
     }
 
     const response = NextResponse.json({
-      authorizationUrl: init.authorization_url,
+      authorizationUrl,
       reference,
+      provider: activeProvider,
     });
     response.cookies.set(
       CHECKOUT_REF_COOKIE,

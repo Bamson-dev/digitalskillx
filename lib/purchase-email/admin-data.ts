@@ -24,6 +24,8 @@ export type PurchaseEmailFilters = {
 export type PurchaseEmailRow = DeliveryRow & {
   courseTitle: string | null;
   paymentStatus: string | null;
+  /** Gateway of the underlying transaction: "paystack" | "bachs". */
+  paymentProvider: string;
   enrolled: boolean | null;
 };
 
@@ -55,12 +57,13 @@ export async function listPurchaseEmailDeliveries(f: PurchaseEmailFilters) {
   // Enrich with payment status, course title and enrolment status.
   const references = [...new Set(rows.map((r) => r.transaction_reference))];
   const courseIds = [...new Set(rows.map((r) => r.course_id).filter(Boolean))] as string[];
-  const txByRef = new Map<string, { status: string }>();
+  const txByRef = new Map<string, { status: string; provider: string }>();
   const titleByCourse = new Map<string, string>();
   const enrolledKeys = new Set<string>();
   if (references.length) {
-    const { data: txs } = await db.from("transactions").select("reference, status").in("reference", references);
-    for (const tx of txs ?? []) txByRef.set(tx.reference, { status: tx.status });
+    const { data: txs } = await db.from("transactions").select("reference, status, provider").in("reference", references);
+    for (const tx of txs ?? [])
+      txByRef.set(tx.reference, { status: tx.status, provider: tx.provider ?? "paystack" });
   }
   if (courseIds.length) {
     const { data: courses } = await db.from("courses").select("id, title").in("id", courseIds);
@@ -80,6 +83,8 @@ export async function listPurchaseEmailDeliveries(f: PurchaseEmailFilters) {
     ...r,
     courseTitle: r.course_id ? (titleByCourse.get(r.course_id) ?? null) : null,
     paymentStatus: txByRef.get(r.transaction_reference)?.status ?? null,
+    paymentProvider:
+      txByRef.get(r.transaction_reference)?.provider ?? r.payment_provider ?? "paystack",
     enrolled:
       r.student_id && r.course_id ? enrolledKeys.has(`${r.student_id}:${r.course_id}`) : null,
   }));
@@ -118,22 +123,30 @@ export async function purchaseEmailOverview(): Promise<PurchaseEmailOverview> {
     undeliveredBeyondWindow: 0,
   };
   try {
-    const [{ count: purchases }, { data: deliveries }, { count: heldCount }] = await Promise.all([
-      db
-        .from("transactions")
-        .select("id", { count: "exact", head: true })
-        .eq("status", "success")
-        .not("course_id", "is", null),
-      db
-        .from("purchase_email_deliveries")
-        .select("status, attempt_count, flagged_for_intervention, created_at")
-        .limit(10000),
-      db
-        .from("transactions")
-        .select("id", { count: "exact", head: true })
-        .eq("status", "pending")
-        .in("paystack_data->>fulfillment_status", [...HELD_FULFILLMENT_STATUSES]),
-    ]);
+    const [{ count: purchases }, { data: deliveries }, { count: heldCount }, { count: heldBachsCount }] =
+      await Promise.all([
+        db
+          .from("transactions")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "success")
+          .not("course_id", "is", null),
+        db
+          .from("purchase_email_deliveries")
+          .select("status, attempt_count, flagged_for_intervention, created_at")
+          .limit(10000),
+        db
+          .from("transactions")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "pending")
+          .in("paystack_data->>fulfillment_status", [...HELD_FULFILLMENT_STATUSES]),
+        // Held state for Bachs lives in the generic provider_data column.
+        db
+          .from("transactions")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "pending")
+          .eq("provider", "bachs")
+          .in("provider_data->>fulfillment_status", [...HELD_FULFILLMENT_STATUSES]),
+      ]);
     const rows = (deliveries ?? []) as Array<{
       status: string;
       attempt_count: number;
@@ -153,7 +166,7 @@ export async function purchaseEmailOverview(): Promise<PurchaseEmailOverview> {
       bounced: by("bounced"),
       suppressed: by("suppressed"),
       interventionNeeded: rows.filter((r) => r.flagged_for_intervention).length,
-      heldPayments: heldCount ?? 0,
+      heldPayments: (heldCount ?? 0) + (heldBachsCount ?? 0),
       undeliveredBeyondWindow: rows.filter(
         (r) =>
           ["accepted", "delayed", "failed"].includes(r.status) &&

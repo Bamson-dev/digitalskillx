@@ -210,7 +210,8 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
             <tr className="border-b bg-gray-50 text-xs uppercase tracking-wide text-muted">
               <th className="px-3 py-2">Customer</th>
               <th className="px-3 py-2">Course</th>
-              <th className="px-3 py-2">Paystack reference</th>
+              <th className="px-3 py-2">Payment reference</th>
+              <th className="px-3 py-2">Provider</th>
               <th className="px-3 py-2">Payment</th>
               <th className="px-3 py-2">Enrolment</th>
               <th className="px-3 py-2">Email status</th>
@@ -239,6 +240,7 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
                 </td>
                 <td className="px-3 py-2">{r.courseTitle ?? "—"}</td>
                 <td className="px-3 py-2 font-mono text-xs">{r.transaction_reference}</td>
+                <td className="px-3 py-2">{r.paymentProvider === "bachs" ? "Bachs" : "Paystack"}</td>
                 <td className="px-3 py-2">{r.paymentStatus ?? "—"}</td>
                 <td className="px-3 py-2">{r.enrolled === null ? "—" : r.enrolled ? "Enrolled" : "Missing"}</td>
                 <td className="px-3 py-2">
@@ -253,7 +255,9 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
                 <td className="px-3 py-2">{lagos(r.last_attempt_at)}</td>
                 <td className="px-3 py-2">{lagos(r.next_retry_at)}</td>
                 <td className="px-3 py-2">
-                  {r.email_type === "paystack_course_access" ? (
+                  {/* The resend action re-verifies with Paystack; it stays
+                      gated to Paystack rows until Bachs resend is authorised. */}
+                  {r.email_type === "paystack_course_access" && r.paymentProvider !== "bachs" ? (
                     <form action={resendPurchaseEmailAction}>
                       <input type="hidden" name="transaction_reference" value={r.transaction_reference} />
                       <button type="submit" className="rounded-md border px-2 py-1 text-xs">
@@ -268,7 +272,7 @@ export default async function PurchaseEmailsPage({ searchParams }: { searchParam
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-3 py-6 text-center text-muted">
+                <td colSpan={13} className="px-3 py-6 text-center text-muted">
                   No purchase email records match this filter yet.
                 </td>
               </tr>

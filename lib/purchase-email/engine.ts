@@ -37,6 +37,7 @@ export type Db = { from(table: string): any };
  */
 export type PurchaseEmailType =
   | "paystack_course_access"
+  | "bachs_course_access"
   | "payment_receipt"
   | "course_completion_certificate";
 
@@ -53,6 +54,8 @@ export type DeliveryRow = {
   id: string;
   transaction_reference: string;
   email_type: PurchaseEmailType;
+  /** Payment gateway of the underlying transaction (migration 0064). */
+  payment_provider: string;
   recipient: string;
   course_id: string | null;
   student_id: string | null;
@@ -227,12 +230,29 @@ export async function ensurePurchaseEmailRecord(
     return existing;
   }
 
+  // Stamp the payment provider from the transaction itself (migration 0064)
+  // so the admin monitor can distinguish Paystack from Bachs purchases.
+  // Certificate records (cert:<id> keys) have no transaction and stay
+  // 'paystack' by default column value — the provider is meaningless there.
+  let paymentProvider = "paystack";
+  try {
+    const { data: txRow } = await db
+      .from("transactions")
+      .select("provider")
+      .eq("reference", params.transactionReference)
+      .maybeSingle();
+    if (txRow?.provider === "bachs") paymentProvider = "bachs";
+  } catch {
+    // Pre-0064 or lookup failure: default applies.
+  }
+
   const now = iso(deps.now());
   const { data, error } = await db
     .from("purchase_email_deliveries")
     .insert({
       transaction_reference: params.transactionReference,
       email_type: params.emailType,
+      payment_provider: paymentProvider,
       recipient: params.recipient.trim().toLowerCase(),
       course_id: params.courseId ?? null,
       student_id: params.studentId ?? null,
@@ -411,7 +431,7 @@ export async function sendPurchaseEmailTracked(
     }
     const tx = await loadTransaction(db, params.transactionReference);
     if (!tx) return { sent: false, reason: "render_failed", error: "Transaction not found.", delivery: row };
-    rendered = (await (params.emailType === "paystack_course_access"
+    rendered = (await (params.emailType === "paystack_course_access" || params.emailType === "bachs_course_access"
       ? deps.renderAccessEmail(tx)
       : deps.renderReceiptEmail(tx))) ?? undefined;
     if (!rendered) return { sent: false, reason: "render_failed", error: "Could not render purchase email.", delivery: row };
@@ -641,7 +661,7 @@ export async function processDueRetries(db: Db, deps: PurchaseEmailDeps, limit =
       skipped += 1;
       continue;
     }
-    const rendered = await (row.email_type === "paystack_course_access"
+    const rendered = await (row.email_type === "paystack_course_access" || row.email_type === "bachs_course_access"
       ? deps.renderAccessEmail(tx)
       : deps.renderReceiptEmail(tx));
     if (!rendered) {

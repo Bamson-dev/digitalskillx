@@ -31,7 +31,7 @@ export type EnrollmentLinkRedirect =
   | "specific_course";
 export type SalesPageStatus = "draft" | "published" | "unpublished";
 export type TransactionStatus = "pending" | "success" | "failed";
-export type PaymentProvider = "paystack";
+export type PaymentProvider = "paystack" | "bachs";
 export type LessonType =
   | "video"
   | "pdf"
@@ -227,6 +227,8 @@ export type Transaction = Timestamps & {
   reference: string;
   status: TransactionStatus;
   paystack_data: Json | null;
+  /** Generic provider payload (migration 0064). Paystack dual-writes both columns during transition. */
+  provider_data: Json | null;
   anonymized: boolean;
   receipt_email_sent_at: string | null;
   updated_at: string;

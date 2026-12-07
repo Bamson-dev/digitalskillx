@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { useCurrency } from "@/components/providers/currency-provider";
+import { formatUsd } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { trackProductEvent } from "@/lib/product-analytics";
 import {
@@ -64,16 +65,16 @@ function CourseComingSoonButton({
 function UsdCheckoutSwitch({
   className,
   size = "default",
+  message = "USD checkout is not available yet. Continue in Nigerian Naira to enroll.",
 }: {
   className?: string;
   size?: "default" | "bar";
+  message?: string;
 }) {
   const { setCurrency } = useCurrency();
   return (
     <div className={cn("space-y-2", className)}>
-      <p className="text-xs text-neutral-500 sm:text-sm">
-        USD checkout is not available yet. Continue in Nigerian Naira to enroll.
-      </p>
+      <p className="text-xs text-neutral-500 sm:text-sm">{message}</p>
       <button
         type="button"
         onClick={() => setCurrency("NGN")}
@@ -204,8 +205,34 @@ export function EnrollButton({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  // Dual gateway, by currency: NGN pays via Paystack, USD via Bachs.
+  // Bachs availability comes from the server (it is offered only when
+  // BACHS_SECRET_KEY is configured). Until that check resolves, USD mode
+  // renders a disabled button rather than flashing the wrong state; NGN
+  // rendering/behaviour never depends on it and are exactly as before.
+  const [bachsAvailable, setBachsAvailable] = useState(false);
+  const [providersLoaded, setProvidersLoaded] = useState(false);
 
   const isFree = courseIsFree({ price_ngn: priceNgn, price_usd: priceUsd });
+  const hasUsdPrice = Number(priceUsd) > 0;
+
+  useEffect(() => {
+    if (isFree || isEnrolled) return;
+    let cancelled = false;
+    fetch("/api/payments/providers")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { providers?: string[] } | null) => {
+        if (cancelled) return;
+        setBachsAvailable(Boolean(json?.providers?.includes("bachs")));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setProvidersLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFree, isEnrolled]);
   const buttonLabel =
     label ?? (isEnrolled ? "Continue Learning" : isFree ? "Enroll Free" : "Enroll Now");
 
@@ -219,8 +246,50 @@ export function EnrollButton({
     );
   }
 
-  if (currency === "USD" && !isEnrolled) {
-    return <UsdCheckoutSwitch className={className} size={size} />;
+  if (currency === "USD" && !isEnrolled && !isFree) {
+    if (!hasUsdPrice) {
+      // No stored dollar price for this course → there is no USD offer.
+      // Never invent one from the naira price; offer the Naira checkout.
+      return (
+        <UsdCheckoutSwitch
+          className={className}
+          size={size}
+          message="This course doesn't have a dollar price yet. You can pay in Naira instead."
+        />
+      );
+    }
+    if (providersLoaded && !bachsAvailable) {
+      // USD price exists but the dollar gateway is not configured: say so
+      // plainly instead of silently switching the buyer to Naira.
+      return (
+        <UsdCheckoutSwitch
+          className={className}
+          size={size}
+          message="Dollar payment is not available right now — you can pay in Naira."
+        />
+      );
+    }
+    if (!providersLoaded) {
+      return (
+        <div className={className}>
+          <button
+            type="button"
+            disabled
+            className={cn(
+              "inline-flex items-center justify-center gap-2 rounded-lg bg-brand font-bold text-white opacity-70",
+              size === "bar"
+                ? "h-12 min-w-[140px] px-6 text-sm"
+                : "h-12 w-full px-8 text-sm sm:h-14 sm:min-w-[200px] sm:text-base",
+            )}
+          >
+            <Loader2 className="h-5 w-5 animate-spin" />
+            {buttonLabel}
+          </button>
+        </div>
+      );
+    }
+    // Bachs is available: fall through to the standard checkout render,
+    // which submits currency "USD" (the server routes USD to Bachs).
   }
 
   async function startCheckout(guest?: { email: string; fullName: string; phone?: string }) {
@@ -232,17 +301,23 @@ export function EnrollButton({
 
     try {
       const attrStrings = attributionToPaystackStrings(attribution, checkoutMeta);
+      // The chosen currency decides the gateway server-side: NGN →
+      // Paystack (payload identical to the historical flow), USD → Bachs.
+      // Free enrolment always uses the NGN path, as before.
+      const checkoutCurrency: "NGN" | "USD" = isFree ? "NGN" : currency;
       const payload: {
         courseId: string;
-        currency: "NGN";
+        currency: "NGN" | "USD";
         email?: string;
         fullName?: string;
         phone?: string;
         attribution?: Record<string, string>;
+        provider?: string;
       } = {
         courseId,
-        currency: "NGN",
+        currency: checkoutCurrency,
       };
+      if (checkoutCurrency === "USD") payload.provider = "bachs";
       if (guest) {
         payload.email = guest.email;
         payload.fullName = guest.fullName;
@@ -306,7 +381,7 @@ export function EnrollButton({
             courseId,
             metadata: attributionToMetadata(attribution, {
               ...checkoutMeta,
-              path: "paystack",
+              path: checkoutCurrency === "USD" ? "bachs" : "paystack",
             }),
           });
         }
@@ -354,6 +429,11 @@ export function EnrollButton({
           loading={loading}
           error={error}
         />
+      ) : null}
+      {!isFree && !isEnrolled && currency === "USD" ? (
+        <p className="mb-2 text-xs text-neutral-500 sm:text-sm">
+          Pay {formatUsd(priceUsd)} in USD — secure dollar card payment via Bachs.
+        </p>
       ) : null}
       <button
         type="button"
