@@ -6,9 +6,12 @@ import { bachsConfigured } from "@/lib/env-bachs";
 export const dynamic = "force-dynamic";
 
 /**
- * Which payment providers the checkout UI may offer. Bachs appears only
- * when BACHS_SECRET_KEY is configured; with it unset the response is
- * exactly ["paystack"] and the EnrollButton renders as before.
+ * Which payment providers are configured. Gateways are bound to currency
+ * (Paystack = NGN, Bachs = USD); the EnrollButton uses this only to know
+ * whether the USD/Bachs checkout may be offered. Bachs appears only when
+ * BACHS_SECRET_KEY is configured; with it unset the response contains no
+ * "bachs" and USD mode shows its not-available state while NGN renders
+ * exactly as before.
  */
 export async function GET() {
   await bootstrapRuntimeSecrets();

@@ -1,6 +1,7 @@
 import "server-only";
 import { bachsApiBaseUrl, getBachsSecretKey } from "@/lib/env-bachs";
 import {
+  BACHS_USD_CURRENCY_OPTIONS,
   bachsMajorToMinor,
   bachsMinorToMajor,
   mapBachsStatus,
@@ -18,7 +19,11 @@ import type { VerifiedTransaction } from "@/lib/paystack";
  *
  * Amounts cross the API boundary in MAJOR units (see the MUST-VERIFY note
  * in lib/payments/bachs-core.ts); everything inside DigitalSkillX is minor
- * units (kobo).
+ * units (cents for USD).
+ *
+ * Bachs is the USD gateway ONLY (Paystack owns NGN). Every checkout
+ * session created here is USD, priced from the course's stored `price_usd`
+ * exactly as recorded on the transaction — never converted from naira.
  */
 
 const BACHS_TIMEOUT_MS = 15_000;
@@ -80,7 +85,7 @@ export async function createBachsCheckoutSession(params: {
   customerName: string;
   customerEmail: string;
   amountMinor: number;
-  currency: "NGN";
+  currency: "USD";
   courseTitle: string;
   successUrl: string;
   cancelUrl: string;
@@ -94,7 +99,9 @@ export async function createBachsCheckoutSession(params: {
       pricing: {
         currency: params.currency,
         amount: amountMajor,
-        currency_options: [params.currency],
+        // USD checkouts are offered over the dollar-card corridor
+        // (docs.bachs.io checkout-session currency_options).
+        currency_options: [...BACHS_USD_CURRENCY_OPTIONS],
       },
       line_items: [
         {
@@ -181,7 +188,10 @@ export async function verifyBachsPayment(params: {
     reference: params.reference,
     status,
     amountMinor: bachsMajorToMinor(amountMajor),
-    currency: String(payment?.currency ?? session?.pricing?.currency ?? "NGN").toUpperCase(),
+    // No currency fallback: a verification that cannot state its currency
+    // must never match a transaction (fulfilment requires currency "USD"
+    // and the exact recorded amount — see completePaidCheckout).
+    currency: String(payment?.currency ?? session?.pricing?.currency ?? "").toUpperCase(),
     customerEmail:
       payment?.customer?.email?.trim().toLowerCase() ||
       session?.customer?.email?.trim().toLowerCase() ||

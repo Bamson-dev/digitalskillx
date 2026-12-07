@@ -16,12 +16,19 @@ import { createHmac, randomUUID, timingSafeEqual } from "crypto";
  *   `collection.succeeded`.
  *
  * AMOUNT UNIT ASSUMPTION (MUST-VERIFY before live use):
- * The Bachs checkout API takes amounts in MAJOR units (e.g. NGN 49,999.00)
+ * The Bachs checkout API takes amounts in MAJOR units (e.g. USD 50.00)
  * in `pricing.amount` and each line item's `amount`, per the docs example.
- * DigitalSkillX stores amounts in minor units (kobo). The conversions below
- * pin that assumption; the certification suite asserts it explicitly, and it
- * must be confirmed against a real sandbox checkout session before the
- * gateway is enabled in production.
+ * DigitalSkillX stores amounts in minor units (cents for USD, kobo for
+ * NGN). The conversions below pin that assumption; the certification suite
+ * asserts it explicitly, and it must be confirmed against a real sandbox
+ * checkout session before the gateway is enabled in production.
+ *
+ * GATEWAY ROLES (user clarification, 2026-12-07): gateways are chosen by
+ * CURRENCY, never offered as alternatives for the same currency.
+ * Paystack = NGN (naira) payments only. Bachs = USD (dollar) payments
+ * only, priced from the course's own `price_usd` — an independent stored
+ * price, NOT an exchange-rate conversion of `price_ngn`. Nothing in this
+ * codebase may derive a USD amount from a naira amount.
  */
 
 export const BACHS_SIGNATURE_TOLERANCE_SECONDS = 300;
@@ -30,14 +37,112 @@ export function generateBachsReference(): string {
   return `bachs_${randomUUID().replace(/-/g, "")}`;
 }
 
-/** Minor units (kobo) → Bachs major units (naira). See unit assumption above. */
+/** Minor units (cents/kobo) → Bachs major units. See unit assumption above. */
 export function bachsMinorToMajor(amountMinor: number): number {
   return Math.round(amountMinor) / 100;
 }
 
-/** Bachs major units (naira) → minor units (kobo). See unit assumption above. */
+/** Bachs major units → minor units (cents/kobo). See unit assumption above. */
 export function bachsMajorToMinor(amountMajor: number): number {
   return Math.round(amountMajor * 100);
+}
+
+/** Bachs payment corridors offered for a USD checkout session (docs.bachs.io). */
+export const BACHS_USD_CURRENCY_OPTIONS = ["USD_CARD"] as const;
+
+export type GatewayRoute =
+  | { ok: true; provider: "paystack"; currency: "NGN" }
+  | { ok: true; provider: "bachs"; currency: "USD"; amountMinor: number }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Decide which gateway a native course checkout must use. The CURRENCY
+ * decides — there is no same-currency provider choice:
+ *
+ * - NGN → Paystack (the historical flow, unchanged).
+ * - USD → Bachs, charged at the course's stored `price_usd` exactly as-is
+ *   (converted only to minor units; never derived from `price_ngn`).
+ *
+ * Mismatched combinations are rejected explicitly rather than silently
+ * re-routed: `provider: "bachs"` with NGN, and USD asked of Paystack,
+ * both fail with 400. A USD purchase requires `price_usd > 0` (a course
+ * with no dollar price simply has no USD offer) and a configured Bachs
+ * gateway (otherwise 503, telling the buyer Naira still works).
+ */
+export function resolveGatewayRoute(params: {
+  provider?: string | null;
+  currency?: string | null;
+  priceUsd: number;
+  bachsConfigured: boolean;
+}): GatewayRoute {
+  const provider = params.provider ?? undefined;
+  if (provider !== undefined && provider !== "paystack" && provider !== "bachs") {
+    return { ok: false, status: 400, error: "Unknown payment provider." };
+  }
+  const currency = params.currency === "USD" ? "USD" : "NGN";
+
+  if (provider === "bachs" && currency !== "USD") {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "Bachs handles dollar (USD) payments only. Pay in Naira with Paystack, or choose USD to pay by dollar card.",
+    };
+  }
+
+  if (currency === "USD") {
+    if (provider === "paystack") {
+      return {
+        ok: false,
+        status: 400,
+        error:
+          "Paystack handles Naira (NGN) payments only. Dollar (USD) payments are processed by Bachs.",
+      };
+    }
+    if (!(Number(params.priceUsd) > 0)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "This course is not available for purchase in USD.",
+      };
+    }
+    if (!params.bachsConfigured) {
+      return {
+        ok: false,
+        status: 503,
+        error: "Dollar payment is not available right now. You can pay in Naira instead.",
+      };
+    }
+    return {
+      ok: true,
+      provider: "bachs",
+      currency: "USD",
+      amountMinor: bachsMajorToMinor(Number(params.priceUsd)),
+    };
+  }
+
+  return { ok: true, provider: "paystack", currency: "NGN" };
+}
+
+/**
+ * The shared fulfilment guard, in pure form so it can be certified
+ * offline: a verified payment fulfils a transaction only when the amount
+ * (minor units) AND the currency match the transaction row exactly. For
+ * Bachs rows that means currency "USD" and the recorded USD amount (the
+ * course's `price_usd` at initialize time) — an NGN-denominated or
+ * wrong-amount verification can never fulfil a USD transaction.
+ */
+export function amountCurrencyMatches(params: {
+  verifiedAmountMinor: number;
+  verifiedCurrency: string | null | undefined;
+  txAmount: number;
+  txCurrency: string | null | undefined;
+}): boolean {
+  return (
+    params.verifiedAmountMinor === params.txAmount &&
+    String(params.verifiedCurrency ?? "").toUpperCase() ===
+      String(params.txCurrency ?? "").toUpperCase()
+  );
 }
 
 function timingSafeHexEqual(expectedHex: string, receivedHex: string): boolean {

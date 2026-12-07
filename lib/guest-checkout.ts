@@ -18,6 +18,7 @@ import { ensurePurchaseEnrollment } from "@/lib/purchase";
 import { fulfillCommercePurchase, readCommerceMeta } from "@/lib/commerce-fulfillment";
 import { verifyTransaction, type VerifiedTransaction } from "@/lib/paystack";
 import { bachsVerifiedToTransactionShape, verifyBachsPayment } from "@/lib/payments/bachs";
+import { amountCurrencyMatches } from "@/lib/payments/bachs-core";
 import { runAutomations } from "@/lib/automation";
 import type { Database } from "@/types/database";
 
@@ -349,10 +350,17 @@ export async function completePaidCheckout(reference: string) {
     };
   }
 
+  // Exact amount + currency guard for BOTH gateways: for a Bachs row this
+  // requires the verified payment to be USD and equal to the transaction's
+  // recorded USD amount (the course's price_usd captured at initialize).
   if (
     typeof tx.amount === "number" &&
-    (verified.amount !== tx.amount ||
-      verified.currency?.toUpperCase() !== String(tx.currency ?? "NGN").toUpperCase())
+    !amountCurrencyMatches({
+      verifiedAmountMinor: verified.amount,
+      verifiedCurrency: verified.currency,
+      txAmount: tx.amount,
+      txCurrency: tx.currency,
+    })
   ) {
     console.error("[completePaidCheckout] amount/currency mismatch", {
       reference,
