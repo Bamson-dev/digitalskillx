@@ -92,6 +92,11 @@ export function sha256HexPhone(raw?: string | null): string | undefined {
   return createHash("sha256").update(digits).digest("hex");
 }
 
+/** Meta Advanced Matching name hash: SHA-256 of the trimmed, lowercased name part. */
+export function sha256HexName(raw: string): string {
+  return createHash("sha256").update(raw.trim().toLowerCase()).digest("hex");
+}
+
 export function resolveMetaPixelId(
   product: Pick<MetaPurchaseProduct, "metaPixelId">,
   envPixelId?: string | null,

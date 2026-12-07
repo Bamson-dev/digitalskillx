@@ -422,6 +422,86 @@ await check("D10. status route is wired to the pure logic, is uncached and never
   assert.match(route, /status: 503/, "lookup failure must not read as success");
 });
 
+await check("D11. verified paid Masterclass purchase returns hashed Advanced Matching userData", () => {
+  const result = status.computePurchaseStatus({
+    transaction: tx(
+      { amount: MC.expectedAmountKobo, currency: "NGN" },
+      { customer_email: "  Buyer@Example.com " },
+    ),
+    enrolled: true,
+    siteBaseUrl: base,
+    profile: { email: "buyer@example.com", full_name: "Adaeze Chidi Okafor" },
+  });
+  assert.equal(result.status, "paid");
+  assert.equal(result.userData?.em, tracking.sha256HexEmail("buyer@example.com"));
+  assert.equal(result.userData?.fn, tracking.sha256HexName("adaeze"));
+  assert.equal(result.userData?.ln, tracking.sha256HexName("okafor"));
+  assert.equal(result.userData?.ph, undefined);
+  const json = JSON.stringify(result);
+  assert.ok(!json.includes("buyer@example.com"), "raw email must never be returned");
+  assert.ok(!json.toLowerCase().includes("adaeze"), "raw name must never be returned");
+});
+
+await check("D12. stored buyer phone is normalised to 234 and hashed, never returned raw", () => {
+  const result = status.computePurchaseStatus({
+    transaction: tx(
+      { amount: MC.expectedAmountKobo, currency: "NGN" },
+      { customer_email: "buyer@example.com", customer: { phone: "0803 123 4567" } },
+    ),
+    enrolled: true,
+    siteBaseUrl: base,
+  });
+  assert.equal(result.status, "paid");
+  assert.equal(result.userData?.ph, tracking.sha256HexPhone("08031234567"));
+  assert.ok(!JSON.stringify(result).includes("08031234567"), "raw phone must never be returned");
+});
+
+await check("D13. amount mismatch withholds userData even when the payment reports paid", () => {
+  const result = status.computePurchaseStatus({
+    transaction: tx({ amount: 100, currency: "NGN" }, { customer_email: "buyer@example.com" }),
+    enrolled: true,
+    siteBaseUrl: base,
+  });
+  assert.equal(result.status, "paid");
+  assert.equal(result.userData, undefined);
+});
+
+await check("D14. a paid purchase for another product never returns userData", () => {
+  const result = status.computePurchaseStatus({
+    transaction: {
+      status: "success",
+      course_id: APP.defaultCourseId,
+      amount: APP.expectedAmountKobo,
+      currency: "NGN",
+      paystack_data: {
+        source: "paystack_payment_page",
+        product_key: APP.key,
+        fulfillment_status: "email_sent",
+        access_email_sent_at: "2026-11-15T09:01:00.000Z",
+        customer_email: "buyer@example.com",
+      },
+    },
+    enrolled: true,
+    siteBaseUrl: base,
+  });
+  assert.equal(result.status, "paid");
+  assert.equal(result.userData, undefined);
+});
+
+await check("D15. unpaid and unknown references never return userData", () => {
+  const pending = status.computePurchaseStatus({
+    transaction: tx(
+      { status: "pending", amount: MC.expectedAmountKobo, currency: "NGN" },
+      { customer_email: "buyer@example.com" },
+    ),
+    enrolled: true,
+    siteBaseUrl: base,
+  });
+  assert.equal(pending.userData, undefined);
+  const unknown = status.computePurchaseStatus({ transaction: null, enrolled: false, siteBaseUrl: base });
+  assert.equal(unknown.userData, undefined);
+});
+
 // ------------------------------------------------- fulfilment contracts
 await check("E1. email failure returns a retryable 500 and success email is recorded once", () => {
   const source = read("lib/paystack-external-fulfillment.ts");
