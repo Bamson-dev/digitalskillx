@@ -17,6 +17,7 @@ import {
 import { ensurePurchaseEnrollment } from "@/lib/purchase";
 import { fulfillCommercePurchase, readCommerceMeta } from "@/lib/commerce-fulfillment";
 import { verifyTransaction, type VerifiedTransaction } from "@/lib/paystack";
+import { bachsVerifiedToTransactionShape, verifyBachsPayment } from "@/lib/payments/bachs";
 import { runAutomations } from "@/lib/automation";
 import type { Database } from "@/types/database";
 
@@ -203,7 +204,7 @@ export async function isSuccessfulGuestPurchase(reference: string, courseId: str
 export async function completePaidCheckout(reference: string) {
   const admin = await createAdminClientAsync();
   const fullSelect =
-    "student_id, course_id, status, paystack_data, amount, currency, bundle_id, digital_product_id, offer_id, learning_path_id";
+    "student_id, course_id, status, paystack_data, provider, provider_data, amount, currency, bundle_id, digital_product_id, offer_id, learning_path_id";
   const baseSelect =
     "student_id, course_id, status, paystack_data, amount, currency, bundle_id, digital_product_id, offer_id";
   const fullQuery = await admin.from("transactions").select(fullSelect).eq("reference", reference).maybeSingle();
@@ -217,6 +218,8 @@ export async function completePaidCheckout(reference: string) {
         course_id: string | null;
         status: string;
         paystack_data: unknown;
+        provider?: string | null;
+        provider_data?: unknown;
         amount: number;
         currency: string;
         bundle_id: string | null;
@@ -229,9 +232,14 @@ export async function completePaidCheckout(reference: string) {
   if (!raw) {
     return { ok: false as const, error: "Payment record not found.", status: 404 as const };
   }
+  // Provider payload: Bachs writes provider_data only; Paystack dual-writes
+  // both during the transition (migration 0064). Reads prefer provider_data.
+  const effectiveProviderData = raw.provider_data ?? raw.paystack_data;
+  const txProvider = raw.provider === "bachs" ? "bachs" : "paystack";
   const tx = {
     ...raw,
-    learning_path_id: raw.learning_path_id ?? readLearningPathIdFromPaystackData(raw.paystack_data),
+    paystack_data: effectiveProviderData,
+    learning_path_id: raw.learning_path_id ?? readLearningPathIdFromPaystackData(effectiveProviderData),
   };
 
   const commerceMeta = readCommerceMeta(tx.paystack_data);
@@ -308,7 +316,31 @@ export async function completePaidCheckout(reference: string) {
     };
   }
 
-  const verified = await verifyTransaction(reference);
+  // Server-side verification with the transaction's OWN provider. A browser
+  // redirect is never proof: Bachs is re-read from its API by checkout
+  // session id, Paystack by reference.
+  let verified: VerifiedTransaction | null;
+  if (txProvider === "bachs") {
+    const data =
+      effectiveProviderData && typeof effectiveProviderData === "object"
+        ? (effectiveProviderData as Record<string, unknown>)
+        : {};
+    const bachsVerified = await verifyBachsPayment({
+      reference,
+      checkoutId: typeof data.bachs_checkout_id === "string" ? data.bachs_checkout_id : null,
+      paymentId: typeof data.bachs_payment_id === "string" ? data.bachs_payment_id : null,
+    });
+    verified = bachsVerified
+      ? bachsVerifiedToTransactionShape(
+          bachsVerified,
+          tx.course_id,
+          bachsVerified.customerEmail,
+          bachsVerified.customerName,
+        )
+      : null;
+  } else {
+    verified = await verifyTransaction(reference);
+  }
   if (!verified || verified.status !== "success") {
     return {
       ok: false as const,

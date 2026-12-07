@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { useCurrency } from "@/components/providers/currency-provider";
@@ -204,8 +204,29 @@ export function EnrollButton({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  // Dual gateway: providers the server says are configured. Until this loads
+  // (and whenever Bachs is not configured) the list is just ["paystack"] and
+  // rendering/behaviour are exactly as before.
+  const [providers, setProviders] = useState<string[]>(["paystack"]);
+  const [provider, setProvider] = useState<"paystack" | "bachs">("paystack");
 
   const isFree = courseIsFree({ price_ngn: priceNgn, price_usd: priceUsd });
+
+  useEffect(() => {
+    if (isFree || isEnrolled) return;
+    let cancelled = false;
+    fetch("/api/payments/providers")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { providers?: string[] } | null) => {
+        if (cancelled || !json?.providers?.length) return;
+        const list = json.providers.filter((p) => p === "paystack" || p === "bachs");
+        if (list.length) setProviders(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isFree, isEnrolled]);
   const buttonLabel =
     label ?? (isEnrolled ? "Continue Learning" : isFree ? "Enroll Free" : "Enroll Now");
 
@@ -239,10 +260,12 @@ export function EnrollButton({
         fullName?: string;
         phone?: string;
         attribution?: Record<string, string>;
+        provider?: string;
       } = {
         courseId,
         currency: "NGN",
       };
+      if (provider === "bachs") payload.provider = "bachs";
       if (guest) {
         payload.email = guest.email;
         payload.fullName = guest.fullName;
@@ -306,7 +329,7 @@ export function EnrollButton({
             courseId,
             metadata: attributionToMetadata(attribution, {
               ...checkoutMeta,
-              path: "paystack",
+              path: provider,
             }),
           });
         }
@@ -354,6 +377,27 @@ export function EnrollButton({
           loading={loading}
           error={error}
         />
+      ) : null}
+      {!isFree && !isEnrolled && providers.length > 1 ? (
+        <div className="mb-2 flex gap-2" role="radiogroup" aria-label="Payment method">
+          {providers.map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="radio"
+              aria-checked={provider === p}
+              onClick={() => setProvider(p as "paystack" | "bachs")}
+              className={cn(
+                "h-9 flex-1 rounded-lg border px-3 text-xs font-semibold sm:text-sm",
+                provider === p
+                  ? "border-brand bg-brand text-white"
+                  : "border-neutral-300 bg-white text-neutral-700 hover:border-brand",
+              )}
+            >
+              Pay with {p === "bachs" ? "Bachs" : "Paystack"}
+            </button>
+          ))}
+        </div>
       ) : null}
       <button
         type="button"
