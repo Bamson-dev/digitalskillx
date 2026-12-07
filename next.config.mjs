@@ -4,6 +4,14 @@ import { withSentryConfig } from "@sentry/nextjs";
 const dockerBuild = process.env.DOCKER_BUILD === "1";
 
 const nextConfig = {
+  async redirects() {
+    return [
+      // The student sidebar's "My Learning" link points at /my-learning,
+      // which has never been a registered route — send it to the dashboard,
+      // the student learning overview.
+      { source: "/my-learning", destination: "/dashboard", permanent: true },
+    ];
+  },
   reactStrictMode: true,
   productionBrowserSourceMaps: false,
   experimental: {
