@@ -7,7 +7,20 @@ const vercel = JSON.parse(readFileSync(resolve(root, "vercel.json"), "utf8")).cr
 const plan = JSON.parse(readFileSync(resolve(root, "ops/coolify-cron-tasks.json"), "utf8"));
 
 const key = (c) => c.path + " @ " + c.schedule;
-assert.deepEqual(plan.tasks.map(key).sort(), vercel.map(key).sort(), "plan must cover every vercel.json cron exactly once");
+// Parity rule: every vercel.json cron is covered exactly once by the plan.
+// The plan may additionally contain Coolify-only tasks that are intentionally
+// absent from vercel.json; the only permitted one is the sub-daily Paystack
+// backfill (Vercel Hobby rejects crons that run more than once a day).
+const COOLIFY_ONLY_TASK = "paystack-external-backfill-every15min";
+const vercelKeys = vercel.map(key).sort();
+const planKeys = plan.tasks.map(key);
+for (const k of vercelKeys) {
+  assert.equal(planKeys.filter((pk) => pk === k).length, 1, "plan must cover every vercel.json cron exactly once: " + k);
+}
+const planOnlyTasks = plan.tasks.filter((t) => !vercelKeys.includes(key(t)));
+assert.deepEqual(planOnlyTasks.map((t) => t.name), [COOLIFY_ONLY_TASK], "the only plan task not derived from vercel.json must be the Coolify-only backfill");
+assert.equal(planOnlyTasks[0].schedule, "*/15 * * * *", "Coolify-only backfill keeps its 15-minute schedule");
+assert.equal(planOnlyTasks[0].path, "/api/cron/paystack-external-backfill", "Coolify-only backfill path");
 assert.equal(new Set(plan.tasks.map((t) => t.name)).size, plan.tasks.length, "task names must be unique");
 for (const t of plan.tasks) {
   assert.match(t.schedule, /^\S+ \S+ \S+ \S+ \S+$/, "five-field cron for " + t.name);
