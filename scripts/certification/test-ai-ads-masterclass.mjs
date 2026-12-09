@@ -148,6 +148,60 @@ await check("A5b. bundle evidence wins over the masterclass evidence it contains
   assert.equal(identify({ amount: 1_999_900 }), null, "a bare 19,999 payload matches no product");
 });
 
+const AGENCY = products.AI_AD_AGENCY_PROGRAM_PRODUCT;
+
+await check("A1c. agency program product identity matches the live course and Paystack page", () => {
+  assert.equal(AGENCY.key, "ai-ad-agency-program");
+  assert.equal(AGENCY.title, "AI Ad Agency Program");
+  assert.equal(AGENCY.defaultCourseId, "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea");
+  assert.equal(AGENCY.additionalCourseIds, undefined, "single-course product, like the Masterclass");
+  assert.equal(AGENCY.expectedAmountKobo, 2_999_900);
+  assert.equal(AGENCY.expectedAmountNgn, 29_999);
+  assert.equal(AGENCY.currency, "NGN");
+  assert.equal(AGENCY.paymentPageSlug, "ai-ad-agency-program");
+  assert.equal(AGENCY.paymentPageUrl, "https://paystack.shop/pay/ai-ad-agency-program");
+  assert.equal(AGENCY.successRedirectUrl, "https://www.digitalskillx.com/course/928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea");
+  assert.equal(AGENCY.allowAmountOnlyFallback, false);
+  assert.equal(AGENCY.metaPixelId, "1043090941844015");
+  assert.equal(products.configuredExternalCourseId(AGENCY), AGENCY.defaultCourseId);
+  assert.equal(products.resolveExternalProductByKey("ai-ad-agency-program")?.key, AGENCY.key);
+  assert.equal(products.resolveExternalProductByKey("  AI-Ad-Agency-Program ")?.key, AGENCY.key);
+});
+
+await check("A5c. agency identification by slug, URL, key and title; no cross-talk with the other products", () => {
+  assert.equal(identify({ amount: 2_999_900, page: { slug: "ai-ad-agency-program" } }), AGENCY.key);
+  assert.equal(
+    identify({ amount: 2_999_900 }, { metadata: { referrer: "https://paystack.shop/pay/ai-ad-agency-program" } }),
+    AGENCY.key,
+  );
+  assert.equal(identify({ amount: 2_999_900, metadata: { product_key: AGENCY.key } }), AGENCY.key);
+  assert.equal(identify({ amount: 2_999_900, page: { name: "AI Ad Agency Program" } }), AGENCY.key);
+  // The agency slug shares the "ai-ad" prefix with the masterclass slugs but
+  // contains none of them, and its title contains no other product title (nor
+  // vice versa) — identification must stay exact at every other price point.
+  assert.equal(
+    identify({ amount: 2_999_900, page: { slug: "ai-ads-masterclass" } }),
+    null,
+    "masterclass page evidence at the agency price names the wrong product",
+  );
+  assert.equal(
+    identify({ amount: 2_999_900, page: { slug: "ai-ads-masterclass-profit-kit" } }),
+    null,
+    "bundle page evidence at the agency price names the wrong product",
+  );
+  assert.equal(
+    identify({ amount: 1_499_900, page: { slug: "ai-ad-agency-program" } }),
+    null,
+    "agency page evidence at the masterclass price names the wrong product",
+  );
+  assert.equal(
+    identify({ amount: 1_999_900, page: { slug: "ai-ad-agency-program" } }),
+    null,
+    "agency page evidence at the bundle price names the wrong product",
+  );
+  assert.equal(identify({ amount: 2_999_900 }), null, "a bare 29,999 payload matches no product");
+});
+
 await check("A2. existing Build Software With AI product is unchanged", () => {
   assert.equal(APP.key, "build-software-with-ai");
   assert.equal(APP.defaultCourseId, "9818cf69-4158-40b5-8926-54a3be38f306");
