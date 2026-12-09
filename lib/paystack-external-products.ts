@@ -7,6 +7,12 @@ export type PaystackExternalProduct = {
   title: string;
   titleAliases: readonly string[];
   defaultCourseId: string;
+  /**
+   * Extra courses granted on top of the primary (defaultCourseId) course — bundle
+   * products only. The primary course owns the transaction row, the amount check
+   * and the single Meta Purchase event; additional courses are enrolment-only.
+   */
+  additionalCourseIds?: string[];
   expectedAmountKobo: number;
   expectedAmountNgn: number;
   currency: "NGN";
@@ -68,9 +74,34 @@ export const AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT: PaystackExternalProduct = {
   metaPixelId: "1043090941844015",
 };
 
+export const AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT: PaystackExternalProduct = {
+  key: "ai-ads-masterclass-profit-kit",
+  title: "AI Ads Automation Masterclass plus AI Ads Profit Kit",
+  titleAliases: [
+    "AI Ads Automation Masterclass plus AI Ads Profit Kit",
+    "AI Ads Automation Masterclass plus the AI Ads Profit Kit",
+  ],
+  // Bundle: the Masterclass is the primary course (it owns the transaction row and
+  // the single Purchase event); the AI Ads Profit Kit course is granted additionally.
+  defaultCourseId: "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb",
+  additionalCourseIds: ["cfc7540d-abe2-4025-aed5-7b8df65942e0"],
+  expectedAmountKobo: 1_999_900,
+  expectedAmountNgn: 19_999,
+  currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/ai-ads-masterclass-profit-kit",
+  paymentPageSlug: "ai-ads-masterclass-profit-kit",
+  paymentPageSlugAliases: ["ai-ads-masterclass-profit-kit"],
+  successRedirectUrl: "https://aimoneycode.com.ng/ai-ad/thank-you/",
+  // Same evidence rule as the standalone Masterclass page: slug, metadata or title
+  // evidence is required. Never amount alone.
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
 export const PAYSTACK_EXTERNAL_PRODUCTS: readonly PaystackExternalProduct[] = [
   BUILD_SOFTWARE_WITH_AI_PRODUCT,
   AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT,
+  AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT,
 ];
 
 export type PaystackChargePayload = {
@@ -106,17 +137,47 @@ function metadataString(meta: Record<string, unknown> | undefined, key: string):
   return null;
 }
 
-function metadataMatchesProduct(meta: Record<string, unknown> | undefined, product: PaystackExternalProduct) {
-  const productKey = metadataString(meta, "product_key") ?? metadataString(meta, "product");
-  if (productKey && productKey.toLowerCase() === product.key) return true;
+/**
+ * How strongly one piece of evidence names a product.
+ * Tier 3 is an exact identifier (a product key, or a shop slug equal to the page's
+ * slug). Tier 2 is a substring inclusion (a slug inside a longer slug or URL, or a
+ * title inside a longer title) and carries the length of the matched pattern, so
+ * when several products match by inclusion the longest — most specific — pattern
+ * wins. Exact evidence never competes on length: two products with exact evidence
+ * are a conflict and fail closed.
+ */
+type EvidenceScore = { tier: 3 | 2; length: number };
+
+function betterScore(a: EvidenceScore | null, b: EvidenceScore | null): EvidenceScore | null {
+  if (!a) return b;
+  if (!b) return a;
+  if (a.tier !== b.tier) return a.tier > b.tier ? a : b;
+  return a.length >= b.length ? a : b;
+}
+
+function slugEvidenceScore(candidate: string, product: PaystackExternalProduct): EvidenceScore | null {
+  let score: EvidenceScore | null = null;
+  for (const slug of productSlugs(product)) {
+    if (candidate === slug) {
+      score = betterScore(score, { tier: 3, length: slug.length });
+    } else if (candidate.includes(slug)) {
+      score = betterScore(score, { tier: 2, length: slug.length });
+    }
+  }
+  return score;
+}
+
+function metadataEvidenceScore(
+  meta: Record<string, unknown> | undefined,
+  product: PaystackExternalProduct,
+): EvidenceScore | null {
+  let score: EvidenceScore | null = null;
   const paymentPage =
     metadataString(meta, "payment_page") ??
     metadataString(meta, "payment_page_slug") ??
     metadataString(meta, "page_slug");
-  const slugs = productSlugs(product);
   if (paymentPage) {
-    const page = paymentPage.toLowerCase();
-    if (slugs.some((slug) => page === slug || page.includes(slug))) return true;
+    score = betterScore(score, slugEvidenceScore(paymentPage.toLowerCase(), product));
   }
 
   const customFields = meta?.custom_fields;
@@ -126,12 +187,18 @@ function metadataMatchesProduct(meta: Record<string, unknown> | undefined, produ
       const row = field as { variable_name?: string; value?: string };
       const name = String(row.variable_name ?? "").toLowerCase();
       const value = String(row.value ?? "").toLowerCase();
-      if (name.includes("product") && value.includes(product.key)) return true;
-      if (slugs.some((slug) => value.includes(slug))) return true;
+      if (name.includes("product") && value.includes(product.key)) {
+        score = betterScore(score, { tier: 2, length: product.key.length });
+      }
+      for (const slug of productSlugs(product)) {
+        if (value.includes(slug)) {
+          score = betterScore(score, { tier: 2, length: slug.length });
+        }
+      }
     }
   }
 
-  return false;
+  return score;
 }
 
 function pageSlugFromUrl(value: string): string | null {
@@ -169,17 +236,26 @@ function collectStrings(value: unknown, out: string[], depth = 0): void {
   }
 }
 
-function hasPaymentPageIdentity(
+function paymentPageIdentityScore(
   values: string[],
   product: PaystackExternalProduct,
-): boolean {
+): EvidenceScore | null {
+  let score: EvidenceScore | null = null;
   const slugs = productSlugs(product);
-  return values.some((value) => {
+  for (const value of values) {
     const slug = pageSlugFromUrl(value);
-    if (slug && slugs.includes(slug)) return true;
+    if (slug && slugs.includes(slug)) {
+      score = betterScore(score, { tier: 3, length: slug.length });
+      continue;
+    }
     const lower = value.toLowerCase();
-    return slugs.some((s) => lower.includes(`pay/${s}`));
-  });
+    for (const s of slugs) {
+      if (lower.includes(`pay/${s}`)) {
+        score = betterScore(score, { tier: 2, length: s.length });
+      }
+    }
+  }
+  return score;
 }
 
 export function amountAndCurrencyMatchProduct(
@@ -232,14 +308,22 @@ function metadataClaimsForeignProduct(
   return false;
 }
 
-function titleAliasMatch(values: string[], product: PaystackExternalProduct): boolean {
-  const aliases = product.titleAliases.map((a) => a.toLowerCase());
+function titleEvidenceScore(values: string[], product: PaystackExternalProduct): EvidenceScore | null {
+  let score: EvidenceScore | null = null;
   const title = product.title.toLowerCase();
-  return values.some((value) => {
+  for (const value of values) {
     const lower = value.toLowerCase();
-    if (lower.includes(title)) return true;
-    return aliases.some((alias) => alias.length >= 12 && lower.includes(alias));
-  });
+    if (lower.includes(title)) {
+      score = betterScore(score, { tier: 2, length: title.length });
+    }
+    for (const alias of product.titleAliases) {
+      const normalized = alias.toLowerCase();
+      if (normalized.length >= 12 && lower.includes(normalized)) {
+        score = betterScore(score, { tier: 2, length: normalized.length });
+      }
+    }
+  }
+  return score;
 }
 
 type IdentityInput = {
@@ -289,23 +373,47 @@ function resolveIdentity(input: IdentityInput): ResolvedIdentity | null {
   // the amount or weak generic tags. Conflicting signals fail closed. Evidence that names
   // a product whose price was not paid also fails closed, so a payment can never be
   // enrolled in a different product that happens to cost the paid amount.
-  const hasSpecificEvidence = (product: PaystackExternalProduct): boolean => {
-    const explicitKey = (metadataString(meta, "product_key") ?? metadataString(meta, "product"))?.toLowerCase();
-    if (explicitKey === product.key) return true;
-
-    if (pageSlug) {
-      const normalized = pageSlug.toLowerCase();
-      if (productSlugs(product).some((slug) => normalized === slug || normalized.includes(slug))) return true;
+  // Score every specific identity signal for every catalog product, then keep only
+  // the strongest claims. This matters for the bundle: its slug and title CONTAIN the
+  // standalone Masterclass slug and title, so plain substring matching would name
+  // both products and fail closed on every bundle payment. Exact evidence (tier 3)
+  // beats inclusion evidence (tier 2); within tier 2 the longest matched pattern
+  // wins. Products tied at the top stay tied, so genuinely conflicting evidence
+  // still names more than one product and the caller fails closed.
+  const explicitKey = (
+    metadataString(meta, "product_key") ?? metadataString(meta, "product")
+  )?.toLowerCase();
+  const scores = new Map<PaystackExternalProduct, EvidenceScore>();
+  for (const product of PAYSTACK_EXTERNAL_PRODUCTS) {
+    let score: EvidenceScore | null = null;
+    if (explicitKey === product.key) {
+      score = betterScore(score, { tier: 3, length: product.key.length });
     }
+    if (pageSlug) {
+      score = betterScore(score, slugEvidenceScore(pageSlug.toLowerCase(), product));
+    }
+    score = betterScore(score, paymentPageIdentityScore(evidenceHaystack, product));
+    score = betterScore(score, titleEvidenceScore(evidenceHaystack, product));
+    score = betterScore(score, metadataEvidenceScore(meta, product));
+    if (score) scores.set(product, score);
+  }
 
-    return (
-      hasPaymentPageIdentity(evidenceHaystack, product) ||
-      titleAliasMatch(evidenceHaystack, product) ||
-      metadataMatchesProduct(meta, product)
-    );
-  };
-
-  const namedProducts = PAYSTACK_EXTERNAL_PRODUCTS.filter(hasSpecificEvidence);
+  let namedProducts: PaystackExternalProduct[] = [];
+  if (scores.size > 0) {
+    const entries = [...scores.entries()];
+    const maxTier = Math.max(...entries.map(([, s]) => s.tier));
+    const top = entries.filter(([, s]) => s.tier === maxTier);
+    if (maxTier === 3) {
+      // Exact identifiers are decisive but never comparative: two different
+      // products with exact evidence are a conflict, not a longest-match win.
+      namedProducts = top.map(([product]) => product);
+    } else {
+      const maxLength = Math.max(...top.map(([, s]) => s.length));
+      namedProducts = top
+        .filter(([, s]) => s.length === maxLength)
+        .map(([product]) => product);
+    }
+  }
   return { meta, amountMatches, namedProducts };
 }
 

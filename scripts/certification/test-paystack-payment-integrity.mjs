@@ -18,6 +18,8 @@ const { reconcileHeldExternalPayments } = await import(ts("lib/paystack-external
 
 const MASTER = products.AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT;
 const SOFTWARE = products.BUILD_SOFTWARE_WITH_AI_PRODUCT;
+const BUNDLE = products.AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT;
+const KIT_COURSE_ID = BUNDLE.additionalCourseIds[0];
 
 // ---------------------------------------------------------------------------
 // In-memory Supabase fake. Each operation yields first so concurrent callers interleave.
@@ -138,9 +140,12 @@ function harness({ masterVisibility = "published", softwareVisibility = "publish
     courses: [
       { id: MASTER.defaultCourseId, title: MASTER.title, visibility: masterVisibility },
       { id: SOFTWARE.defaultCourseId, title: SOFTWARE.title, visibility: softwareVisibility },
+      // The Profit Kit course is Draft + coming-soon in production by design; bundle
+      // enrolment must still grant it (the course gates its own content).
+      { id: KIT_COURSE_ID, title: "AI Ads Profit Kit", visibility: "draft" },
     ],
   });
-  const calls = { enroll: 0, email: 0, track: 0, createStudent: 0, verify: 0 };
+  const calls = { enroll: 0, email: 0, track: 0, createStudent: 0, verify: 0, enrollCourses: [], emailCourses: [] };
   let enrollFailures = failEnrollOnce ? 1 : 0;
   let emailBroken = emailFails;
   const studentsByEmail = new Map();
@@ -157,14 +162,20 @@ function harness({ masterVisibility = "published", softwareVisibility = "publish
       studentsByEmail.set(email, id);
       return { studentId: id, isNewAccount: true, password: "generated-for-test" };
     },
-    enroll: async ({ studentId, courseId, reference }) => {
+    enroll: async ({ studentId, courseId, reference, skipTransaction }) => {
       calls.enroll += 1;
+      calls.enrollCourses.push(courseId);
       if (enrollFailures > 0) { enrollFailures -= 1; throw new Error("enroll_boom"); }
       await admin.from("enrollments").insert({ student_id: studentId, course_id: courseId });
-      await admin.from("transactions").update({ status: "success", student_id: studentId, course_id: courseId }).eq("reference", reference);
+      // Mirrors fulfillPurchase: skipTransaction leaves the transaction row alone
+      // (bundle add-on enrolments must not re-point it away from the primary course).
+      if (!skipTransaction) {
+        await admin.from("transactions").update({ status: "success", student_id: studentId, course_id: courseId }).eq("reference", reference);
+      }
     },
-    sendAccessEmail: async () => {
+    sendAccessEmail: async ({ courseId }) => {
       calls.email += 1;
+      calls.emailCourses.push(courseId);
       await new Promise((r) => setTimeout(r, 5));
       return emailBroken ? { sent: false, error: "smtp_down" } : { sent: true };
     },
@@ -208,6 +219,27 @@ const handoffCharge = (h, reference, overrides = {}) =>
       customerEmail: "buyer@example.com",
       ...overrides,
     },
+  });
+
+const bundleVerifiedFor = (reference, overrides = {}) => ({
+  status: "success",
+  reference,
+  amount: BUNDLE.expectedAmountKobo,
+  currency: "NGN",
+  metadata: { referrer: "https://paystack.shop/pay/ai-ads-masterclass-profit-kit" },
+  customer: { email: "buyer@example.com", first_name: "Ada", last_name: "Obi" },
+  page: null,
+  plan: null,
+  ...overrides,
+});
+
+const bundleCharge = (h, reference, overrides = {}) =>
+  fulfillPaystackExternalCharge({
+    reference,
+    webhookEvent: "charge.success",
+    verifiedOverride: bundleVerifiedFor(reference, overrides),
+    admin: h.admin,
+    deps: h.deps,
   });
 
 const noSideEffects = (h) => {
@@ -752,6 +784,93 @@ await test("reconcile does not replay Purchase for payments older than 7 days", 
   await reconcileHeldExternalPayments({ admin: h.admin, reconcile: async () => { calls += 1; return { ok: true }; } });
   assert.equal(calls, 0);
   assert.equal(h.calls.track, 0);
+});
+
+// ---------------------------------------------------------------------------
+await test("bundle: a ₦19,999 profit-kit payment enrols BOTH courses, one Purchase, tx stays on the Masterclass", async () => {
+  const h = harness();
+  const result = await bundleCharge(h, "ref_bundle_1");
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, BUNDLE.key);
+  assert.equal(result.courseId, MASTER.defaultCourseId, "the result reports the primary course");
+  const enrolledCourses = h.admin.tables.enrollments.map((e) => e.course_id).sort();
+  assert.deepEqual(enrolledCourses, [MASTER.defaultCourseId, KIT_COURSE_ID].sort());
+  assert.equal(h.calls.track, 1, "Meta Purchase fires exactly once per payment");
+  assert.deepEqual(
+    [...h.calls.emailCourses].sort(),
+    [MASTER.defaultCourseId, KIT_COURSE_ID].sort(),
+    "one access email per granted course",
+  );
+  const tx = h.admin.tables.transactions[0];
+  assert.equal(tx.status, "success");
+  assert.equal(tx.course_id, MASTER.defaultCourseId, "transaction row keeps the primary course");
+  assert.equal(tx.amount, BUNDLE.expectedAmountKobo);
+  assert.equal(tx.paystack_data.product_key, BUNDLE.key);
+});
+
+await test("bundle: the same reference processed twice creates no duplicate enrolments or events", async () => {
+  const h = harness();
+  const first = await bundleCharge(h, "ref_bundle_twice");
+  assert.equal(first.ok, true);
+  const second = await bundleCharge(h, "ref_bundle_twice");
+  assert.equal(second.ok, true);
+  assert.equal(second.alreadyFulfilled, true);
+  assert.equal(h.admin.tables.enrollments.length, 2, "still exactly one enrolment per course");
+  assert.equal(h.calls.enroll, 2, "no enrolment is re-attempted");
+  assert.equal(h.calls.email, 2);
+  assert.equal(h.calls.track, 1, "no second Purchase");
+});
+
+await test("bundle: a student who already owns the Masterclass gains only the Kit enrolment", async () => {
+  const h = harness();
+  const first = await charge(h, "ref_mc_then_bundle");
+  assert.equal(first.ok, true);
+  assert.equal(h.admin.tables.enrollments.length, 1);
+  const second = await bundleCharge(h, "ref_bundle_upgrade");
+  assert.equal(second.ok, true);
+  const masterclassRows = h.admin.tables.enrollments.filter((e) => e.course_id === MASTER.defaultCourseId);
+  const kitRows = h.admin.tables.enrollments.filter((e) => e.course_id === KIT_COURSE_ID);
+  assert.equal(masterclassRows.length, 1, "no duplicate Masterclass enrolment");
+  assert.equal(kitRows.length, 1, "the Kit enrolment is granted");
+  assert.equal(masterclassRows[0].student_id, kitRows[0].student_id, "same student");
+  assert.equal(h.calls.track, 2, "one Purchase per payment, never more");
+  const bundleTx = h.admin.tables.transactions.find((t) => t.reference === "ref_bundle_upgrade");
+  assert.equal(bundleTx.course_id, MASTER.defaultCourseId);
+  assert.equal(bundleTx.status, "success");
+});
+
+await test("bundle regression: a ₦14,999 masterclass payment still enrols ONLY the Masterclass", async () => {
+  const h = harness();
+  const result = await charge(h, "ref_mc_only_regression");
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, MASTER.key);
+  assert.deepEqual(
+    h.admin.tables.enrollments.map((e) => e.course_id),
+    [MASTER.defaultCourseId],
+  );
+  assert.equal(h.calls.email, 1);
+  assert.equal(h.calls.track, 1);
+});
+
+await test("bundle: a ₦19,999 payment carrying the ₦14,999 page slug is rejected with no enrolment", async () => {
+  const h = harness();
+  const result = await bundleCharge(h, "ref_bundle_mismatch", {
+    metadata: { referrer: "https://paystack.shop/pay/ai-ads-masterclass" },
+  });
+  assert.notEqual(result.ok, true);
+  noSideEffects(h);
+  assert.equal(h.admin.tables.transactions.length, 0, "mismatched evidence is not recorded as a bundle sale");
+});
+
+await test("bundle: identification also works from the raw page slug alone", async () => {
+  const h = harness();
+  const result = await bundleCharge(h, "ref_bundle_slug", {
+    metadata: {},
+    page: { slug: "ai-ads-masterclass-profit-kit" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, BUNDLE.key);
+  assert.equal(h.admin.tables.enrollments.length, 2);
 });
 
 // ---------------------------------------------------------------------------

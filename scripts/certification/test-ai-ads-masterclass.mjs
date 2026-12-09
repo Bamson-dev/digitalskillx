@@ -97,6 +97,57 @@ await check("A1. masterclass product identity matches the live course and Paysta
   assert.equal(MC.metaPixelId, "1043090941844015");
 });
 
+const BUNDLE = products.AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT;
+const KIT_COURSE_ID = "cfc7540d-abe2-4025-aed5-7b8df65942e0";
+
+await check("A1b. profit-kit bundle product identity matches the live page and both courses", () => {
+  assert.equal(BUNDLE.key, "ai-ads-masterclass-profit-kit");
+  assert.equal(BUNDLE.title, "AI Ads Automation Masterclass plus AI Ads Profit Kit");
+  assert.equal(BUNDLE.defaultCourseId, MC.defaultCourseId, "the Masterclass is the primary course");
+  assert.deepEqual(BUNDLE.additionalCourseIds, [KIT_COURSE_ID]);
+  assert.equal(BUNDLE.expectedAmountKobo, 1_999_900);
+  assert.equal(BUNDLE.expectedAmountNgn, 19_999);
+  assert.equal(BUNDLE.currency, "NGN");
+  assert.equal(BUNDLE.paymentPageSlug, "ai-ads-masterclass-profit-kit");
+  assert.equal(BUNDLE.paymentPageUrl, "https://paystack.shop/pay/ai-ads-masterclass-profit-kit");
+  assert.equal(BUNDLE.successRedirectUrl, MC.successRedirectUrl);
+  assert.equal(BUNDLE.allowAmountOnlyFallback, false);
+  assert.equal(BUNDLE.metaPixelId, "1043090941844015");
+  assert.equal(products.configuredExternalCourseId(BUNDLE), MC.defaultCourseId);
+  assert.equal(products.resolveExternalProductByKey("ai-ads-masterclass-profit-kit")?.key, BUNDLE.key);
+  assert.equal(products.resolveExternalProductByKey("  AI-ADS-Masterclass-Profit-Kit ")?.key, BUNDLE.key);
+});
+
+await check("A5b. bundle evidence wins over the masterclass evidence it contains; cross-price evidence fails closed", () => {
+  assert.equal(identify({ amount: 1_999_900, page: { slug: "ai-ads-masterclass-profit-kit" } }), BUNDLE.key);
+  assert.equal(
+    identify({ amount: 1_999_900 }, { metadata: { referrer: "https://paystack.shop/pay/ai-ads-masterclass-profit-kit" } }),
+    BUNDLE.key,
+  );
+  assert.equal(
+    identify({ amount: 1_999_900, page: { name: "AI Ads Automation Masterclass plus AI Ads Profit Kit" } }),
+    BUNDLE.key,
+    "the bundle title contains the masterclass title; the longest match wins",
+  );
+  assert.equal(identify({ amount: 1_999_900, metadata: { product_key: BUNDLE.key } }), BUNDLE.key);
+  assert.equal(
+    identify({ amount: 1_999_900, page: { slug: "ai-ads-masterclass" } }),
+    null,
+    "masterclass page evidence at the bundle price names the wrong product",
+  );
+  assert.equal(
+    identify({ amount: 1_499_900, page: { slug: "ai-ads-masterclass-profit-kit" } }),
+    null,
+    "bundle page evidence at the masterclass price names the wrong product",
+  );
+  assert.equal(
+    identify({ amount: 1_999_900, metadata: { product_key: MC.key }, page: { slug: "ai-ads-masterclass-profit-kit" } }),
+    null,
+    "exact product key for one product plus exact slug for another still fails closed",
+  );
+  assert.equal(identify({ amount: 1_999_900 }), null, "a bare 19,999 payload matches no product");
+});
+
 await check("A2. existing Build Software With AI product is unchanged", () => {
   assert.equal(APP.key, "build-software-with-ai");
   assert.equal(APP.defaultCourseId, "9818cf69-4158-40b5-8926-54a3be38f306");
@@ -114,9 +165,18 @@ await check("A3. only one product may use the amount-only fallback", () => {
 
 await check("A4. keys, slugs and course IDs are unique across the catalog", () => {
   const list = products.PAYSTACK_EXTERNAL_PRODUCTS;
-  for (const field of ["key", "defaultCourseId", "paymentPageSlug"]) {
+  for (const field of ["key", "paymentPageSlug"]) {
     assert.equal(new Set(list.map((p) => p[field])).size, list.length, field);
   }
+  // A bundle product intentionally shares its primary course with the standalone
+  // product (the Masterclass is the bundle's primary course). Every non-bundle
+  // product must still map to a distinct course.
+  const standalone = list.filter((p) => !(p.additionalCourseIds?.length));
+  assert.equal(
+    new Set(standalone.map((p) => p.defaultCourseId)).size,
+    standalone.length,
+    "defaultCourseId",
+  );
 });
 
 await check("A5. identification by page slug, product key, referrer URL and title", () => {
