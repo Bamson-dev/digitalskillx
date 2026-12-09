@@ -197,6 +197,18 @@ assert.doesNotMatch(
 );
 assert.match(start, /PAYMENT_RECOVERY_FORCE_DISABLED/);
 assert.match(start, /PAYMENT_RECOVERY_ENABLED = "true"/);
+// Operator pause switch: the configured PAYMENT_RECOVERY_ENABLED value is
+// captured before the bootstrap overwrites it, the FORCE_DISABLED kill-switch
+// is still checked first, and an explicit non-truthy operator value pauses
+// recovery instead of falling through to auto-enable.
+const operatorCaptureIdx = start.indexOf('const operatorSetting = readEnv("PAYMENT_RECOVERY_ENABLED")');
+const overwriteIdx = start.indexOf('process.env.PAYMENT_RECOVERY_ENABLED = "false"');
+const forceDisabledIdx = start.indexOf('isTruthy(readEnv("PAYMENT_RECOVERY_FORCE_DISABLED"))');
+const operatorPauseIdx = start.indexOf("operatorSetting && !isTruthy(operatorSetting)");
+assert.ok(operatorCaptureIdx !== -1, "start.mjs captures the operator PAYMENT_RECOVERY_ENABLED setting");
+assert.ok(overwriteIdx !== -1 && operatorCaptureIdx < overwriteIdx, "operator setting is read before it is overwritten");
+assert.ok(forceDisabledIdx !== -1 && operatorPauseIdx > forceDisabledIdx, "FORCE_DISABLED is checked before the operator pause");
+assert.match(start, /paused by PAYMENT_RECOVERY_ENABLED=/);
 assert.match(start, /startsWith\("sk_live_"\)/);
 assert.match(start, /Loaded PAYSTACK_SECRET_KEY from platform_secrets/);
 assert.match(start, /payment-recovery-scheduler\.mjs/);

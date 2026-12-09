@@ -186,11 +186,24 @@ async function ensureResendWebhookWithLock() {
 
 /** Enable recovery only after migrations and all payment/email integrations are ready. */
 async function configurePaymentRecovery(migrationsReady) {
+  // Capture the operator's configured value BEFORE overwriting it below:
+  // PAYMENT_RECOVERY_ENABLED is the documented operator pause switch, so an
+  // explicit non-truthy value (0/false/no/off) must hold the pause instead of
+  // being silently replaced by the auto-enable path.
+  const operatorSetting = readEnv("PAYMENT_RECOVERY_ENABLED");
   process.env.PAYMENT_RECOVERY_ENABLED = "false";
   delete process.env.RESEND_WEBHOOK_SECRET;
 
   if (isTruthy(readEnv("PAYMENT_RECOVERY_FORCE_DISABLED"))) {
     console.log("[digitalskillx] Payment recovery is paused by PAYMENT_RECOVERY_FORCE_DISABLED");
+    return false;
+  }
+  if (operatorSetting && !isTruthy(operatorSetting)) {
+    console.log(
+      "[digitalskillx] Payment recovery is paused by PAYMENT_RECOVERY_ENABLED=" +
+        operatorSetting +
+        " (operator setting)",
+    );
     return false;
   }
   if (!migrationsReady) {
