@@ -1,5 +1,5 @@
 {
-  "description": "Coolify scheduled task plan derived from vercel.json. Payment recovery runs inside the application container on a five-minute schedule and does not require a separate Coolify task. Purchase email monitoring likewise runs inside the application container on a thirty-minute schedule (scripts/purchase-email-scheduler.mjs) and does not require a separate Coolify task.",
+  "description": "Coolify scheduled task plan derived from vercel.json. Payment recovery runs inside the application container on a five-minute schedule and does not require a separate Coolify task. Purchase email monitoring likewise runs inside the application container on a thirty-minute schedule (scripts/purchase-email-scheduler.mjs) and does not require a separate Coolify task. The paystack-external-backfill task runs via Coolify only and is intentionally absent from vercel.json (Vercel Hobby allows daily crons only).",
   "command_template": "curl -fsS -m 300 -H \"Authorization: Bearer $CRON_SECRET\" http://localhost:3000{path}",
   "tasks": [
     {
@@ -154,7 +154,8 @@
       "path": "/api/cron/paystack-external-backfill",
       "schedule": "*/15 * * * *",
       "timezone": "UTC",
-      "status": "existing_in_coolify"
+      "status": "existing_in_coolify",
+      "note": "Not present in vercel.json: Vercel Hobby rejects sub-daily crons. Runs via Coolify only."
     }
   ]
 }
