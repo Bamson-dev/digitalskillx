@@ -368,6 +368,7 @@ ${letter.paragraphs.map((p) => renderParagraph(p, input.retryUrl)).join("\n")}
 ${letter.note ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#94a3b8">${esc(letter.note)}</p>` : ""}
 <div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0;text-align:center">
 <p style="margin:0 0 8px;font-size:13px;line-height:1.6"><a href="${esc(wa)}" style="color:#16a34a;font-weight:bold">Questions? Message me here</a></p>
+<p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#334155">Prefer a direct transfer? Send to OPay 9067285890, Bamidele Oyelami, then WhatsApp me your receipt and I activate your access within the hour.</p>
 <p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a></p>
 </div>
 </div></body></html>`;
