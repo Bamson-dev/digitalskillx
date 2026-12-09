@@ -12,7 +12,7 @@
  * transfer), and a small footer with the WhatsApp support link and the
  * opt-out link last. No product table, no team sign-off.
  */
-import { formatNaira, whatsappLink } from "./config";
+import { whatsappLink } from "./config";
 
 export type RecoveryStep =
   | "initial"
@@ -40,7 +40,7 @@ export type RecoveryEmailInput = {
   productTitle: string;
   amountKobo: number;
   bankReference: string;
-  retryUrl: string;
+  paymentUrl: string;
   optOutUrl: string;
   reason: "failed" | "abandoned";
   /** Kept on the input so existing callers do not change shape; the
@@ -343,23 +343,18 @@ const P = 'style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#1e293b"'
 const LINK = 'style="color:#dc2626;font-weight:bold"';
 
 type PaymentContext = {
-  retryUrl: string;
-  whatsappUrl: string;
-  amountKobo: number;
+  paymentUrl: string;
 };
 
 /**
- * The two ways to pay, shown together wherever a letter asks for the
- * payment: online through the tokenised retry link, or a direct OPay
- * transfer with the receipt sent on WhatsApp. Neither is presented as
- * better than the other.
+ * The payment section shown wherever a letter asks for the payment: one
+ * paragraph linking to the WordPress recovery payment page, where the
+ * buyer can pay online or by direct transfer — no login, no account
+ * check, no enrolled-email logic. The WhatsApp action lives on that
+ * page; the footer below keeps its own WhatsApp line.
  */
-function paymentOptionsBlock(ctx: PaymentContext) {
-  return [
-    `<p ${P}>You can pay either way, whichever is easier for you:</p>`,
-    `<p ${P}><strong>Pay online:</strong> <a href="${esc(ctx.retryUrl)}" ${LINK}>complete your payment here</a> — card, bank transfer, OPay or USSD, your choice, on the next page.</p>`,
-    `<p ${P}><strong>Pay directly:</strong> Send ${esc(formatNaira(ctx.amountKobo))} to OPay 9067285890, Bamidele Oyelami. Then <a href="${esc(ctx.whatsappUrl)}" style="color:#16a34a;font-weight:bold">WhatsApp me your receipt here</a> and I activate your access within the hour.</p>`,
-  ].join("\n");
+function paymentSection(ctx: PaymentContext) {
+  return `<p ${P}>Finish your payment here: <a href="${esc(ctx.paymentUrl)}" ${LINK}>complete your payment here</a>. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt.</p>`;
 }
 
 function renderParagraph(text: string, ctx: PaymentContext) {
@@ -368,7 +363,7 @@ function renderParagraph(text: string, ctx: PaymentContext) {
   const out: string[] = [];
   parts.forEach((part, i) => {
     if (part) out.push(`<p ${P}>${esc(part)}</p>`);
-    if (i < parts.length - 1) out.push(paymentOptionsBlock(ctx));
+    if (i < parts.length - 1) out.push(paymentSection(ctx));
   });
   return out.join("\n");
 }
@@ -389,7 +384,7 @@ export function renderRecoveryEmail(input: RecoveryEmailInput) {
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;visibility:hidden;opacity:0">${esc(preview)}</div>
 <div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff">
 <p ${P}>${greeting}</p>
-${letter.paragraphs.map((p) => renderParagraph(p, { retryUrl: input.retryUrl, whatsappUrl: wa, amountKobo: input.amountKobo })).join("\n")}
+${letter.paragraphs.map((p) => renderParagraph(p, { paymentUrl: input.paymentUrl })).join("\n")}
 <p ${P}>${esc(letter.signOff)}<br/>Bamidele</p>
 ${letter.note ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#94a3b8">${esc(letter.note)}</p>` : ""}
 <div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0;text-align:center">

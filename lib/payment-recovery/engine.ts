@@ -7,6 +7,7 @@
  * attempt, or a confirmed bank transfer, closes the whole group and stops all email.
  */
 import {
+  RECOVERY_PAYMENT_PAGE_URL,
   RECOVERY_SEQUENCE,
   RECOVERY_TEST_COURSE_ID,
   RECOVERY_TEST_GROUP_EMAIL,
@@ -860,7 +861,7 @@ async function deliver(
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    retryUrl: links.retryUrl,
+    paymentUrl: RECOVERY_PAYMENT_PAGE_URL,
     optOutUrl: links.optOutUrl,
     reason: group.failed_at ? "failed" : "abandoned",
     productSummary: await loadProductSummary(db, group.course_id),
@@ -1378,9 +1379,9 @@ async function ensureRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Grou
  * is no caller-supplied recipient, and it refuses outright if the
  * configured recipient is ever changed away from the owner's address.
  * The email renders against the dedicated test group (see
- * ensureRecoveryTestGroup), so its retry and opt-out links are the real
- * tokenised URLs — clicking the retry link reaches Paystack through the
- * normal recovery path, never a login wall.
+ * ensureRecoveryTestGroup): its payment link is the WordPress recovery
+ * payment page, like every sequence email, and its opt-out link is the
+ * real tokenised URL for that group.
  */
 export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
   if (RECOVERY_TEST_RECIPIENT !== "bamzonline01@gmail.com") {
@@ -1399,7 +1400,7 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    retryUrl: links.retryUrl,
+    paymentUrl: RECOVERY_PAYMENT_PAGE_URL,
     optOutUrl: links.optOutUrl,
     reason: "abandoned",
   });
