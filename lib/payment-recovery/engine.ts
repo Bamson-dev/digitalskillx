@@ -6,7 +6,14 @@
  * reference for that order is an attempt in the group. A verified payment on any
  * attempt, or a confirmed bank transfer, closes the whole group and stops all email.
  */
-import { RECOVERY_SEQUENCE, clampToSendWindow, type RecoveryConfig } from "./config";
+import {
+  RECOVERY_SEQUENCE,
+  RECOVERY_TEST_COURSE_ID,
+  RECOVERY_TEST_RECIPIENT,
+  clampToSendWindow,
+  isExcludedRecoveryEmail,
+  type RecoveryConfig,
+} from "./config";
 import {
   classifyVerification,
   pendingRecheckMs,
@@ -86,6 +93,7 @@ export type RecoveryDeps = {
     to: string;
     subject: string;
     html: string;
+    from?: string;
     idempotencyKey: string;
     tags: Array<{ name: string; value: string }>;
   }) => Promise<SendResult>;
@@ -172,6 +180,8 @@ export async function registerCheckoutAttempt(
   const now = deps.now();
   const email = input.email.trim().toLowerCase();
   if (!isValidRecoveryEmail(email)) return { ok: false, reason: "invalid_email" };
+  // Internal test addresses never enter recovery (see RECOVERY_EXCLUDED_EMAILS).
+  if (isExcludedRecoveryEmail(email)) return { ok: false, reason: "excluded_test_address" };
   if (!(input.amountKobo > 0)) return { ok: false, reason: "invalid_amount" };
   const productType = input.productType ?? "course";
   const productId = input.productId ?? input.courseId ?? null;
@@ -276,7 +286,12 @@ export async function registerCheckoutAttempt(
     );
   }
 
-  const firstVerify = now + Math.min(deps.config.failedDelayMs, deps.config.abandonedDelayMs);
+  // First Paystack verification is deliberately NOT tied to the email
+  // delays: an attempt is first verified 10 minutes after capture, so a
+  // success is fulfilled promptly and a failure/abandon is confirmed in
+  // time for Email 1 to go out one hour after that confirmation
+  // (afterTerminal adds the configured delay to the terminal moment).
+  const firstVerify = now + Math.min(deps.config.failedDelayMs, deps.config.abandonedDelayMs, 10 * 60_000);
   const attempt = await db.from("payment_recovery_attempts").insert({
     group_id: group.id,
     reference: input.reference,
@@ -394,6 +409,40 @@ export async function markGroupAlreadyOwned(
       via: "association",
       matched: params.matched,
     }, params.actorId);
+  }
+  return { changed };
+}
+
+/**
+ * Close a group whose customer address is an excluded internal test
+ * address (RECOVERY_EXCLUDED_EMAILS). Same close shape as
+ * markGroupAlreadyOwned: the verified payment status is never touched,
+ * no payment is recorded, and the close is auditable via its event.
+ */
+export async function markGroupTestAddress(
+  db: Db,
+  deps: RecoveryDeps,
+  groupId: string,
+  params: { actorId?: string | null } = {},
+) {
+  const now = deps.now();
+  const group = await loadGroup(db, groupId);
+  if (!group || !group.is_open) return { changed: false };
+  const result = await db
+    .from("payment_recovery_groups")
+    .update({
+      is_open: false,
+      recovery_status: "cancelled",
+      next_message_at: null,
+      closed_at: iso(now),
+      updated_at: iso(now),
+    })
+    .eq("id", groupId)
+    .eq("is_open", true)
+    .select("id");
+  const changed = (result.data?.length ?? 0) > 0;
+  if (changed) {
+    await event(db, groupId, "closed_test_address", { reason: "test_address_excluded" }, params.actorId);
   }
   return { changed };
 }
@@ -792,6 +841,10 @@ async function deliver(
   actorId?: string | null,
 ): Promise<"sent" | "failed" | "skipped"> {
   const now = deps.now();
+  // Final backstop: an excluded test address is never emailed, whatever
+  // path reached deliver(). Callers close the group (processDueMessages /
+  // sendManualRecoveryEmail); here we simply refuse to send.
+  if (isExcludedRecoveryEmail(group.customer_email)) return "skipped";
   const claim = await claimMessage(db, group.id, step, manualSeq, group.customer_email, actorId);
   if (!claim) return "skipped";
 
@@ -869,7 +922,7 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
     .limit(limit ?? deps.config.batchLimit);
   if (error) return { ok: false as const, error: error.message };
 
-  const summary = { due: 0, sent: 0, failed: 0, closedPaid: 0, closedAlreadyOwned: 0, postponed: 0, suppressed: 0, expired: 0 };
+  const summary = { due: 0, sent: 0, failed: 0, closedPaid: 0, closedAlreadyOwned: 0, closedTestAddress: 0, postponed: 0, suppressed: 0, expired: 0 };
   for (const group of (data ?? []) as Group[]) {
     summary.due += 1;
 
@@ -892,6 +945,15 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
     if (owned) {
       await markGroupAlreadyOwned(db, deps, group.id, { matched: owned.matched });
       summary.closedAlreadyOwned += 1;
+      continue;
+    }
+
+    // Internal test addresses (e.g. admin@digitalskillx.com) never receive
+    // the sequence: close the group, auditable, payment status untouched.
+    // This also sweeps up test groups created before the exclusion existed.
+    if (isExcludedRecoveryEmail(group.customer_email)) {
+      await markGroupTestAddress(db, deps, group.id);
+      summary.closedTestAddress += 1;
       continue;
     }
 
@@ -1218,6 +1280,10 @@ export async function sendManualRecoveryEmail(db: Db, deps: RecoveryDeps, groupI
     await markGroupAlreadyOwned(db, deps, group.id, { matched: owned.matched });
     return { ok: false, error: "Customer has already paid. Order closed." };
   }
+  if (isExcludedRecoveryEmail(group.customer_email)) {
+    await markGroupTestAddress(db, deps, group.id, { actorId });
+    return { ok: false, error: "Test address excluded. Order closed." };
+  }
   const suppressed = await isSuppressed(db, group.customer_email);
   if (suppressed) return { ok: false, error: `Address is suppressed (${suppressed}).` };
   if (group.last_email_at && now - Date.parse(group.last_email_at) < 12 * 3_600_000) {
@@ -1232,6 +1298,43 @@ export async function sendManualRecoveryEmail(db: Db, deps: RecoveryDeps, groupI
   if (seq > 3) return { ok: false, error: "Manual resend limit reached for this order." };
   const out = await deliver(db, deps, group, "manual", seq, actorId);
   return out === "sent" ? { ok: true } : { ok: false, error: "Email could not be sent. See the message log." };
+}
+
+/**
+ * Admin test send of Email 1 (step "initial") for the recovery sequence.
+ * Hard-wired to the owner's own address (RECOVERY_TEST_RECIPIENT): there is
+ * no caller-supplied recipient, it creates no recovery group or message
+ * row, and it refuses outright if the configured recipient is ever changed
+ * away from the owner's address.
+ */
+export async function sendRecoveryTestEmail(deps: RecoveryDeps) {
+  if (RECOVERY_TEST_RECIPIENT !== "bamzonline01@gmail.com") {
+    return { ok: false as const, error: "Test recipient is not the owner's address. Refusing to send." };
+  }
+  const base = deps.siteUrl.replace(/\/$/, "");
+  const email = renderRecoveryEmail({
+    step: "initial",
+    firstName: "Bamidele",
+    productTitle: "AI Ads Automation Masterclass",
+    amountKobo: 1_499_900,
+    bankReference: "TEST",
+    retryUrl: `${base}/course/${RECOVERY_TEST_COURSE_ID}`,
+    optOutUrl: `${base}/admin/payment-recovery`,
+    reason: "abandoned",
+  });
+  const today = new Date(deps.now()).toISOString().slice(0, 10);
+  const result = await deps.sendEmail({
+    to: RECOVERY_TEST_RECIPIENT,
+    subject: email.subject,
+    html: email.html,
+    idempotencyKey: `payment-recovery/test-initial/${today}`,
+    tags: [
+      { name: "category", value: "payment_recovery" },
+      { name: "step", value: "test_initial" },
+    ],
+  });
+  if (result.messageId) return { ok: true as const, messageId: result.messageId };
+  return { ok: false as const, error: result.error ?? "Test email could not be sent." };
 }
 
 export async function addNote(db: Db, groupId: string, text: string, actorId: string | null) {

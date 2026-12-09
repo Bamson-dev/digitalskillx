@@ -12,6 +12,7 @@ import {
   recoveryOverview,
   type RecoveryFilters,
 } from "@/lib/payment-recovery/admin-data";
+import { sendTestRecoveryEmailAction } from "./actions";
 
 export const metadata: Metadata = { title: "Payment recovery" };
 export const dynamic = "force-dynamic";
@@ -86,6 +87,11 @@ export default async function PaymentRecoveryPage({ searchParams }: { searchPara
           </p>
         </div>
         <div className="flex gap-2">
+          <form action={sendTestRecoveryEmailAction}>
+            <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends Email 1 of the recovery sequence to bamzonline01@gmail.com only. Creates no customer record.">
+              Send test Email 1 to Bamidele
+            </button>
+          </form>
           <Link href="/admin/payment-recovery/historical" className="rounded-lg border border-app px-3 py-2 text-sm font-medium">
             Historical review
           </Link>
@@ -94,6 +100,13 @@ export default async function PaymentRecoveryPage({ searchParams }: { searchPara
           </a>
         </div>
       </div>
+
+      {searchParams.msg ? (
+        <Card><p className="text-sm font-medium text-green-700">{searchParams.msg}</p></Card>
+      ) : null}
+      {searchParams.err ? (
+        <Card><p className="text-sm font-medium text-brand">{searchParams.err}</p></Card>
+      ) : null}
 
       {overview.error ? (
         <Card><p className="text-sm text-brand">Recovery tables are not available: {overview.error}. Apply migration 0058_payment_recovery.sql.</p></Card>

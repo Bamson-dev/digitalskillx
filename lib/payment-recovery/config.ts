@@ -15,6 +15,38 @@ export const RECOVERY_BUSINESS = {
   currency: "NGN",
 } as const;
 
+/**
+ * Sender for payment-recovery emails only. The letters are written and
+ * signed by Bamidele personally, so the display name matches the signature.
+ * Override with the PAYMENT_RECOVERY_FROM env var; every other mail type
+ * (purchase emails, auth, announcements) keeps the global Resend sender.
+ */
+export const RECOVERY_FROM_DEFAULT = "Bamidele <courses@digitalskillx.com>";
+
+export function recoveryFromAddress(
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+) {
+  return env.PAYMENT_RECOVERY_FROM?.trim() || RECOVERY_FROM_DEFAULT;
+}
+
+/**
+ * Addresses that must never receive recovery email (internal test orders).
+ * Matched case-insensitively on the full address. Enforced at group
+ * creation, in the scheduler send path, and in manual sends (engine.ts).
+ */
+export const RECOVERY_EXCLUDED_EMAILS: readonly string[] = ["admin@digitalskillx.com"];
+
+export function isExcludedRecoveryEmail(email: string | null | undefined) {
+  if (!email) return false;
+  return RECOVERY_EXCLUDED_EMAILS.includes(email.trim().toLowerCase());
+}
+
+/** The one allowed recipient of the admin "send test Email 1" action. */
+export const RECOVERY_TEST_RECIPIENT = "bamzonline01@gmail.com";
+
+/** AI Ads Automation Masterclass course id (test-send product). */
+export const RECOVERY_TEST_COURSE_ID = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
+
 export type RecoveryConfig = {
   enabled: boolean;
   failedDelayMs: number;
@@ -51,27 +83,32 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /**
- * Fifteen emails for one incomplete order, over twelve days. Hours count from
- * the first recovery email. Step names are stored in payment_recovery_messages.
- * The first six step names are unchanged from the old seven-email sequence, so
+ * Fifteen emails for one incomplete order, spread over about 24 days from
+ * the first recovery email (Email 1 itself goes out one hour after the
+ * failed/abandoned checkout — see the delay defaults in readRecoveryConfig).
+ * Hours count from the first recovery email: Emails 2–15 land on days
+ * 1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22 and 24, clamped into the
+ * Lagos sending window, so "next morning" emails arrive in the morning.
+ * Step names are stored in payment_recovery_messages and are unchanged
+ * from the previous schedule (they are internal identifiers only), so
  * groups already mid-sequence keep their position by name (see engine.ts).
  */
 export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
-  { step: "followup_3h", afterInitialHours: 3 },
-  { step: "help_12h", afterInitialHours: 12 },
-  { step: "reminder_24h", afterInitialHours: 24 },
-  { step: "reminder_48h", afterInitialHours: 48 },
-  { step: "reminder_72h", afterInitialHours: 72 },
-  { step: "reminder_96h", afterInitialHours: 96 },
-  { step: "reminder_120h", afterInitialHours: 120 },
-  { step: "reminder_144h", afterInitialHours: 144 },
-  { step: "reminder_168h", afterInitialHours: 168 },
-  { step: "reminder_192h", afterInitialHours: 192 },
-  { step: "reminder_216h", afterInitialHours: 216 },
-  { step: "reminder_240h", afterInitialHours: 240 },
-  { step: "reminder_264h", afterInitialHours: 264 },
-  { step: "final_288h", afterInitialHours: 288 },
+  { step: "followup_3h", afterInitialHours: 24 },
+  { step: "help_12h", afterInitialHours: 48 },
+  { step: "reminder_24h", afterInitialHours: 72 },
+  { step: "reminder_48h", afterInitialHours: 96 },
+  { step: "reminder_72h", afterInitialHours: 144 },
+  { step: "reminder_96h", afterInitialHours: 192 },
+  { step: "reminder_120h", afterInitialHours: 240 },
+  { step: "reminder_144h", afterInitialHours: 288 },
+  { step: "reminder_168h", afterInitialHours: 336 },
+  { step: "reminder_192h", afterInitialHours: 384 },
+  { step: "reminder_216h", afterInitialHours: 432 },
+  { step: "reminder_240h", afterInitialHours: 480 },
+  { step: "reminder_264h", afterInitialHours: 528 },
+  { step: "final_288h", afterInitialHours: 576 },
 ] as const;
 
 export type RecoverySequenceStep = (typeof RECOVERY_SEQUENCE)[number]["step"];
@@ -100,8 +137,11 @@ export function readRecoveryConfig(
 ): RecoveryConfig {
   return {
     enabled: flag(env, "PAYMENT_RECOVERY_ENABLED", false),
-    failedDelayMs: num(env, "PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES", 10) * MIN,
-    abandonedDelayMs: num(env, "PAYMENT_RECOVERY_ABANDONED_DELAY_MINUTES", 30) * MIN,
+    // Email 1 goes out one hour after the failed payment / abandoned
+    // checkout (owner-approved schedule, December 2026). Env vars can
+    // still override both delays in production.
+    failedDelayMs: num(env, "PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES", 60) * MIN,
+    abandonedDelayMs: num(env, "PAYMENT_RECOVERY_ABANDONED_DELAY_MINUTES", 60) * MIN,
     sequenceOffsetsMs: RECOVERY_SEQUENCE.map((s) => s.afterInitialHours * HOUR),
     minGapMs: num(env, "PAYMENT_RECOVERY_MIN_GAP_MINUTES", 120) * MIN,
     sendWindow: {

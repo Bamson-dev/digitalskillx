@@ -36,6 +36,7 @@ export async function sendViaResend(
 
   const fromAddress = resolveResendFromEmail() || sender.fromAddress || "courses@digitalskillx.com";
   const fromName = resolveResendFromName() || sender.fromName || "DigitalSkillX";
+  const from = params.from?.trim() || `${fromName} <${fromAddress}>`;
 
   const recipients = toRecipientList(params.to);
   if (recipients.length === 0) {
@@ -50,7 +51,7 @@ export async function sendViaResend(
   const resend = new Resend(apiKey);
   try {
     const { data, error } = await resend.emails.send({
-      from: `${fromName} <${fromAddress}>`,
+      from,
       to: recipients,
       subject: params.subject,
       html: params.html,

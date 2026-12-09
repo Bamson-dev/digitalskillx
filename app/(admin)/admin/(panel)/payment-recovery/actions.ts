@@ -12,10 +12,11 @@ import {
   registerCheckoutAttempt,
   rejectBankTransfer,
   sendManualRecoveryEmail,
+  sendRecoveryTestEmail,
   verifyGroupNow,
 } from "@/lib/payment-recovery/engine";
 import { historicalCandidates } from "@/lib/payment-recovery/admin-data";
-import { RECOVERY_BUSINESS } from "@/lib/payment-recovery/config";
+import { RECOVERY_BUSINESS, RECOVERY_TEST_RECIPIENT } from "@/lib/payment-recovery/config";
 
 function idFrom(formData: FormData) {
   const id = String(formData.get("group_id") ?? "");
@@ -50,6 +51,26 @@ export async function resendEmailAction(formData: FormData) {
   const r = await sendManualRecoveryEmail(db, deps, id, admin.id);
   await logAudit({ action: "payment_recovery_resend_email", targetType: "payment_recovery_group", targetId: id, metadata: { ok: r.ok } });
   back(id, r.ok ? "Recovery email sent." : r.error ?? "Not sent.", r.ok);
+}
+
+export async function sendTestRecoveryEmailAction(formData: FormData) {
+  const admin = await requireAdmin();
+  void formData;
+  const { deps } = await buildRecoveryDeps();
+  const r = await sendRecoveryTestEmail(deps);
+  await logAudit({
+    action: "payment_recovery_test_email",
+    targetType: "payment_recovery",
+    metadata: { ok: r.ok, to: RECOVERY_TEST_RECIPIENT, by: admin.id },
+  });
+  revalidatePath("/admin/payment-recovery");
+  redirect(
+    `/admin/payment-recovery?${r.ok ? "msg" : "err"}=${encodeURIComponent(
+      r.ok
+        ? `Test Email 1 sent to ${RECOVERY_TEST_RECIPIENT}. Check Resend to confirm delivery.`
+        : r.error ?? "Test email was not sent.",
+    )}`,
+  );
 }
 
 export async function markClaimedAction(formData: FormData) {

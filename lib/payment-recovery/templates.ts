@@ -1,8 +1,17 @@
 /**
- * Recovery email templates. Pure HTML strings with inline styles for Gmail and mobile.
- * Brand matches lib/email/templates.ts (red #dc2626, slate text, white card).
+ * Recovery email templates — the fifteen owner-approved letters
+ * ("AI Ads Automation Masterclass — Abandoned-Checkout Recovery and
+ * Follow-Up Sequence", approved December 2026).
+ *
+ * Each email is rendered as a plain personal letter: "Hey {firstName},"
+ * greeting, the letter's paragraphs exactly as written, and Bamidele's
+ * sign-off. The only additions are system necessities: the hidden
+ * preheader (the document's preview text), the per-order tokenised
+ * checkout link in place of every [checkout link] placeholder, and a
+ * small footer with the WhatsApp support link and the opt-out link.
+ * No product table, no payment-method sections, no team sign-off.
  */
-import { RECOVERY_BUSINESS, formatNaira, whatsappLink } from "./config";
+import { whatsappLink } from "./config";
 
 export type RecoveryStep =
   | "initial"
@@ -33,13 +42,10 @@ export type RecoveryEmailInput = {
   retryUrl: string;
   optOutUrl: string;
   reason: "failed" | "abandoned";
-  /** Real course description from the database. Never invented. No longer
-   * rendered (the fifteen-step copy does not use it); kept on the input so
-   * existing callers do not change shape. */
+  /** Kept on the input so existing callers do not change shape; the
+   * approved letters do not use a product summary. */
   productSummary?: string | null;
 };
-
-const BRAND = "#dc2626";
 
 function esc(value: string) {
   return value
@@ -56,180 +62,315 @@ export function firstNameFrom(fullName: string | null | undefined) {
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
-export function recoverySubject(step: RecoveryStep, productTitle: string, amount?: string) {
-  switch (step) {
-    case "followup_3h":
-      return "Try a different payment method";
-    case "help_12h":
-      return `Here is what is waiting for you inside ${productTitle}`;
-    case "reminder_24h":
-      return "Stop paying for bad ad results";
-    case "reminder_48h":
-      return "You do not need to be technical for this";
-    case "reminder_72h":
-      return "Chidera spent less than $2 and sold a $142 course";
-    case "reminder_96h":
-      return "Full refund if it does not work. No questions.";
-    case "reminder_120h":
-      return "What your life looks like when ads run themselves";
-    case "reminder_144h":
-      return "Bimpe made over $645 in two days";
-    case "reminder_168h":
-      return "What is stopping you?";
-    case "reminder_192h":
-      return "You are still doing manually what AI can do automatically";
-    case "reminder_216h":
-      return "This price closes tonight at midnight";
-    case "reminder_240h":
-      return "Midnight is hours away";
-    case "reminder_264h":
-      return `Last hours at ${amount ?? ""}`.trim();
-    case "final_288h":
-      return "Last reminder — price changes tonight";
-    case "final_120h":
-    case "final_48h":
-      return `Last reminder about your ${productTitle} checkout`;
-    default:
-      return `Your ${productTitle} payment is not complete`;
-  }
-}
+type Letter = {
+  subject: string;
+  preview: string;
+  /** Body paragraphs, in document order. "[checkout link]" is replaced
+   * with the per-order checkout link at render time. */
+  paragraphs: string[];
+  /** Sign-off line before "Bamidele" (Email 15 differs). */
+  signOff: string;
+  /** Parenthetical disclaimer printed after the sign-off, small and muted. */
+  note?: string;
+};
 
-/** Sales-closing copy for the fifteen-step sequence, exactly as approved by
- * the owner. One different purpose per email. */
-function intro(input: RecoveryEmailInput, product: string, amount: string) {
-  const bank = `(${RECOVERY_BUSINESS.bankAccountNumber}, ${RECOVERY_BUSINESS.bankAccountName})`;
-  switch (input.step) {
-    case "followup_3h":
-      return `If your card failed, you have two other options. Pay with bank transfer or USSD directly on Paystack, or transfer ${amount} to our OPay account ${bank} and send us the receipt on WhatsApp. We will activate your access within the hour. Your spot for <strong>${product}</strong> is still open.`;
-    case "help_12h":
-      return `Inside <strong>${product}</strong> you get a 9-module AI ads system that runs and optimises your Facebook campaigns for you. Done-for-you templates. An AI agent setup that works while you sleep. No guesswork. No hiring someone. No logging into Ads Manager every day stressing yourself. Your spot is still open at ${amount}. Complete payment below or transfer directly to our OPay account.`;
-    case "reminder_24h":
-      return `Every naira you spend on Facebook ads without an AI optimisation system is money you are leaving on the table. Wrong audience. Wrong budget. Wrong timing. <strong>${product}</strong> fixes all of that. You get the exact system, the exact agent setup, and the exact templates. No guesswork. No stress. Your order is still open at ${amount}. But the price goes up tonight at midnight. After that, this order link closes at the current price.`;
-    case "reminder_48h":
-      return `A lot of people assume an AI ads system is complicated. It is not. <strong>${product}</strong> gives you everything pre-built: the agent prompts, the campaign structure, the budget rules, the scaling triggers. You plug it in and it runs. If anything is unclear, you can reach us on WhatsApp and we will walk you through it. 14-day refund if it does not work for you. No questions. Complete payment below at ${amount}.`;
-    case "reminder_72h":
-      return `Chidera used less than $2 in ad spend to sell a course worth about $142. That is what happens when the targeting and the setup are right, instead of guessed. <strong>${product}</strong> gives you that same setup, running and optimising itself. You do not pay for bad results when the system is built correctly from the start. Your order is still open at ${amount}.`;
-    case "reminder_96h":
-      return `Here is the deal. If you go through <strong>${product}</strong> and it does not help you run better ads with AI, reply to this email and ask for a refund. No forms, no lengthy process, no chasing. You get your ${amount} back. You either get results or you get your money back. That is the only way this makes sense to offer. Complete payment below.`;
-    case "reminder_120h":
-      return `Right now you are either managing ads manually every day, paying someone else to do it, or not running ads at all because it is too stressful. <strong>${product}</strong> gives you a different option. An AI agent that monitors your campaigns, adjusts budgets, tests audiences, and scales what is working, without you logging in every day. You get your time back. Your results compound. Complete payment below at ${amount} or pay directly to our OPay account.`;
-    case "reminder_144h":
-      return `Bimpe ran her ads and made over $645 in sales within two days of setting up. Not after months of testing. Two days. That is what a working system does when it is set up properly from the start. Your order is still open at ${amount}. Complete payment below or transfer directly to our OPay account.`;
-    case "reminder_168h":
-      return `If you are still on the fence about <strong>${product}</strong>, reply to this email and tell me what is stopping you. Is it the payment method? Is it a question about the content? Is it timing? I read these replies personally and I will respond. Your order is still open at ${amount}.`;
-    case "reminder_192h":
-      return `Every month you manage ads yourself or pay someone to do it, you are paying for slow decisions and human error. An AI agent makes those decisions in real time, 24 hours a day, with no salary and no excuses. <strong>${product}</strong> shows you how to set it up once and let it run. Complete payment below at ${amount} or pay directly to our OPay account.`;
-    case "reminder_216h":
-      return `The current price of <strong>${product}</strong> at ${amount} closes tonight at midnight. After that, the price moves to 49,999 and this order link stops working at the current rate. If you want access at ${amount}, you need to complete payment before midnight tonight. Use the button below or pay directly to our OPay account right now.`;
-    case "reminder_240h":
-      return `The price on <strong>${product}</strong> moves from ${amount} to 49,999 tonight at midnight. This is not a fake countdown. When midnight hits, this link closes at the current price permanently. If you have been waiting for the right moment, this is it. Complete payment now.`;
-    case "reminder_264h":
-      return `You have hours left to get <strong>${product}</strong> at ${amount} before the price becomes 49,999. After midnight tonight, this order link stops working at the current price. Complete payment below or transfer directly to our OPay account and send us your receipt on WhatsApp. We will activate your access within the hour.`;
-    case "final_288h":
-      return `This is the last automated message about your <strong>${product}</strong> order. The price moves to 49,999 tonight at midnight. After that, ${amount} is gone permanently. If you still want access at the current price, complete payment below right now or transfer directly to our OPay account ${bank} and send your receipt to us on WhatsApp. We will activate your access within the hour. After midnight, this closes.`;
-    case "final_120h":
-    case "final_48h":
-      return `This is the last automated reminder about your <strong>${product}</strong> order (${amount}). We will not send more reminders for this order. If you still want the course, use the secure Paystack link below or message us on WhatsApp for help.`;
-    default: {
-      if (input.reason === "failed") {
-        return `You recently tried to buy <strong>${product}</strong> on DigitalSkillX, but the payment did not go through. Your spot is still open. Use the button below to try again, or pay directly to our OPay account and send us your receipt on WhatsApp.`;
-      }
-      return `You started a checkout for <strong>${product}</strong> but we could not confirm your payment. Your spot is still open. Use the button below to complete payment, or pay directly to our OPay account and send us your receipt on WhatsApp.`;
-    }
-  }
-}
+const SEE_YOU_INSIDE = "See you inside,";
 
 /**
- * Student result screenshots, hosted by the app itself under
- * public/images/recovery/ so they load reliably inside emails. These are the
- * real testimonial images from the AI Ads sales page. Chidera has no image —
- * his step stays text-only.
+ * The fifteen letters, transcribed exactly from the approved document.
+ * Step mapping (internal step name -> document email):
+ * initial=1, followup_3h=2, help_12h=3, reminder_24h=4, reminder_48h=5,
+ * reminder_72h=6, reminder_96h=7, reminder_120h=8, reminder_144h=9,
+ * reminder_168h=10, reminder_192h=11, reminder_216h=12, reminder_240h=13,
+ * reminder_264h=14, final_288h=15.
  */
-const RESULT_IMAGE_BASE = "https://www.digitalskillx.com/images/recovery";
-const RESULT_IMAGES = {
-  bimpe: { src: `${RESULT_IMAGE_BASE}/bimpe-result.jpg`, alt: "Bimpe's result" },
-  emkay: { src: `${RESULT_IMAGE_BASE}/emkay-result.jpg`, alt: "Emkay's result" },
-  divine: { src: `${RESULT_IMAGE_BASE}/divine-result.jpg`, alt: "Divine's result" },
-  fiance: { src: `${RESULT_IMAGE_BASE}/fiance-result.jpg`, alt: "Fiancé student's result" },
-} as const;
+const LETTERS: Record<string, Letter> = {
+  initial: {
+    subject: "You were one step away",
+    preview: "Your AI ad agent is ready. Let me help you finish.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "You were right there.",
+      "You read the whole thing. You saw what the AI can do. You felt that small lift in your chest, that quiet \"maybe this is the one.\" You clicked to join.",
+      "And then something stopped you.",
+      "Maybe your card did not go through. Maybe a child called your name. Maybe that tired voice in your head whispered, \"You have tried things before. What if this one also fails?\"",
+      "I hear that voice. A lot of people carry it. It is the voice of every naira you have wasted on ads that brought likes and no sales. Every media buyer who collected your money and gave you excuses. Every night you sat in front of Ads Manager, lost, clicking buttons you did not understand while your money quietly disappeared.",
+      "That voice is not lying to you about the past. But it is lying to you about this.",
+      "Because this time, you are not the one running the ads. The AI is. It writes the ad. It builds the campaign. It launches it. It watches your numbers day and night and fixes what is not working, while you sleep.",
+      "And if you come in today, I personally jump on a free 15-minute call with you and we set up your first ad together, live. Only 10 of those calls a day. When today's are gone, they are gone.",
+      "You are not risking anything. Follow the steps, launch your campaign, and if you make no sales in 14 days, I refund your 14,999 in full.",
+      "One small thing so nothing stops you this time. Pay with bank transfer. No card, no decline, instant access.",
+      "Your spot is still open. Come and finish what you started: [checkout link]",
+    ],
+  },
+  followup_3h: {
+    subject: "Did your payment go through?",
+    preview: "If your card failed, this is for you.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "I want to take one worry off your mind.",
+      "You tried to join yesterday, and it did not complete. In my experience, nine times out of ten, it is not you. It is the card. Nigerian cards fail on online payments every single day. The bank blocks it, the OTP does not land, the network cuts. It has nothing to do with you or whether you deserve this.",
+      "So do not read it as a sign to stop. Read it as a card problem with an easy fix.",
+      "Pay with bank transfer instead. No card. No OTP wahala. No decline. You transfer, and your access opens the same moment.",
+      "Everything is still waiting for you. The 9 modules. The 8 bonuses. Your certificate. And if you come in today, your free 15-minute live setup call with me is still on the table.",
+      "Do not let a small card issue cost you the thing that could change how your business runs.",
+      "Finish with bank transfer here: [checkout link]",
+    ],
+  },
+  help_12h: {
+    subject: "2,620 naira ad. 220,000 naira sale.",
+    preview: "The same morning. Read this.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Let me tell you about Chidera.",
+      "Chidera reported running an ad that cost 2,620 naira. From that one ad, Chidera sold a 220,000 naira course. And the payment came in that same morning.",
+      "Sit with that for a second.",
+      "A small ad, less than the price of a plate of food for a family. A big sale. The same day the money left, far more money came back.",
+      "Now think about how you have been running ads. Boost a post. Hope. Watch the likes come in and the sales stay away. That is not Chidera's story, because Chidera's ad was not boosted and hoped. It was set up properly, aimed at the right people, built to sell.",
+      "That is the exact part you have been struggling with. And that is the exact part the AI now does for you. You tell it what you sell. It studies your product, writes the ad, picks the audience, builds the campaign, launches it, and keeps fixing it until it brings buyers.",
+      "Chidera started. You started too. You just did not finish.",
+      "Come back and finish here: [checkout link]",
+      "P.S. Use bank transfer so nothing stops you this time. Access is instant. [checkout link]",
+    ],
+    note: "(Results depend on your product, offer, price, budget and market. Chidera's result is Chidera's. Yours is yours to build.)",
+  },
+  reminder_24h: {
+    subject: "\"But will this work for MY business?\"",
+    preview: "The honest answer, no hype.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "I know the real reason you have not come back.",
+      "It is not the 14,999. You spend that on things that matter far less. It is the question sitting quietly in your chest.",
+      "\"This sounds good. But will it work for MY own business?\"",
+      "Let me answer you honestly, the way I would answer a friend.",
+      "This works if you have something real to sell, and you are willing to reply to the people your ads bring. Online sellers. Business owners. Digital product sellers. Affiliate marketers. Real estate marketers. Coaches. People selling real things to real people.",
+      "It does not matter that you are a beginner. It does not matter that Ads Manager has confused you before. The AI handles the exact part that made you give up: the targeting, the copy, the campaign setup, the daily watching and adjusting.",
+      "You are not being asked to become an expert overnight. You are being asked to let a system that already knows how to do this, do it for you.",
+      "And if it does not bring you sales after you follow the steps, you get your money back. So the only real risk is staying exactly where you are.",
+      "Come and see for yourself: [checkout link]",
+    ],
+  },
+  reminder_48h: {
+    subject: "Stop paying people who do not deliver",
+    preview: "Over 1 million naira in 2 days. Read how.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Can I be blunt with you for a moment?",
+      "If you have ever paid a media buyer, you know this pain. You send them your budget. They spend it. The sales do not come. And then the excuses start. \"The algorithm is still learning.\" \"Give it more time.\" \"We need to increase the budget.\" Some stop picking your calls. Some ask for your Facebook password and you never really know what they are doing inside your account.",
+      "Every month, money leaves your hand, and at the end of it you still do not have the customers you paid for. That is not just lost money. That is the slow killing of your belief that ads can even work for you.",
+      "Now let me show you the other side.",
+      "Bimpe said it plain: \"Sales choke.\" Bimpe reported over 1 million naira in sales within two days. The wallet showed 1,026,014.50 available to withdraw.",
+      "Not in a month. In two days.",
+      "The difference was never that Bimpe is special. The difference was a proper setup instead of guesswork. And now that proper setup is handled by an AI that does not get tired, does not forget a setting, and does not give you excuses.",
+      "Stop feeding people who do not deliver. Let the system work for you instead.",
+      "Come in here: [checkout link]",
+    ],
+    note: "(These results come from my earlier ads training and ad work. Your results depend on your product, offer, price, budget and market.)",
+  },
+  reminder_72h: {
+    subject: "The fear nobody talks about",
+    preview: "Waking up to a restricted ad account.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Let me name the fear you do not say out loud.",
+      "You wake up. You reach for your phone. You open Ads Manager, and there it is. A red message. \"Your ad account has been restricted.\" Your ads are off. Your customers go quiet. And your competitors keep running like nothing happened.",
+      "If you have felt that cold drop in your stomach, you are not alone. It is the fear that keeps many business owners from ever spending seriously on ads. One wrong move, and the thing you built can go dark overnight.",
+      "Here is the truth most people do not know. Most restrictions are not bad luck. They follow patterns. A brand new account spending big on day one. A card that keeps failing. A password shared with a \"media buyer.\" One wrong word in an ad.",
+      "That is why the Ad Account Protection System is inside this masterclass. It shows you the 9 real reasons accounts get restricted, the safe way to set up so Meta trusts you, how to warm a new account before you spend big, and exactly what to do if something still goes wrong.",
+      "Nobody can promise Meta will never touch an account. But you can stop making the mistakes that cause most bans, and you can stop advertising in fear.",
+      "Protect what you are building. Come in here: [checkout link]",
+    ],
+  },
+  reminder_96h: {
+    subject: "What waiting is really costing you",
+    preview: "It is not nothing. It is customers.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Let me ask you something gently.",
+      "What has changed since the day you almost joined?",
+      "If you are honest, probably not much. The same products are still sitting there. The same quiet days are still passing. The same wish, \"I need more customers,\" is still just a wish.",
+      "That is what waiting really costs. Not the 14,999. The customers you could have reached in all these days. The orders that went to someone else because their ad was in front of the buyer and yours was not. The credit alerts you did not hear.",
+      "Every day you wait, your competitor is learning, running, and collecting the buyers you both want. The market does not pause for anybody.",
+      "I am not saying this to pressure you. I am saying it because I have watched too many good people stay stuck, not because they lacked ability, but because they kept waiting for a perfect moment that never comes.",
+      "The moment is not perfect. It is just now. And now, the AI can start doing the hard part for you.",
+      "Stop the waiting here: [checkout link]",
+    ],
+  },
+  reminder_120h: {
+    subject: "Over 74 million naira in 30 days",
+    preview: "I recorded the dashboard. Watch.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "I want to show you what is actually possible when ads are set up the right way.",
+      "One brand's Paystack dashboard, filtered to the last 30 days, showed 74,103,100 naira in revenue. Over 74 million naira. In one month.",
+      "And here is one I love even more because of how clear it is. One campaign spent 1,683,605 naira on ads and generated 8,268,437 naira in sales. Put simply, for every 1,000 naira spent, that campaign brought back around 4,910 naira.",
+      "My AI ad agent was the one that set up that campaign.",
+      "I am not showing you these to make you feel small. I am showing you because I want you to see the ceiling is far higher than the little boosted posts you have been doing. The only thing standing between where you are and numbers like these is a proper setup, run and watched correctly, every day.",
+      "That is what you are getting. Not theory. The same kind of system behind those results, handed to you, run by AI.",
+      "Come and build your own number: [checkout link]",
+    ],
+    note: "(These are real results from real campaigns and ad work. Your results depend on your product, offer, price, budget and market. Your advertising budget is separate from the course fee.)",
+  },
+  reminder_144h: {
+    subject: "I am giving you over 295,000 naira in bonuses",
+    preview: "Free, when you join.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "I want you to see how much you are actually leaving on the table.",
+      "The masterclass is 9 modules. But I did not stop there. I stacked 8 bonus systems on top, worth over 295,000 naira, free when you join. Each one removes a different headache:",
+      "The AI Ad Agent Command Vault, worth 45,000. The exact commands I give my AI at every stage. Copy, fill in your details, send.",
+      "The Hook and Angle Bank, worth 30,000. So you never stare at a blank screen wondering what to say.",
+      "The Money-Saver Launch Checklist, worth 20,000. Tick every box before your money leaves your account.",
+      "The 30-Day Profit Tracker, worth 25,000. Know your numbers and know exactly when to scale.",
+      "The Ad Account Protection System, worth 75,000. Keep your account safe from the bans that kill businesses.",
+      "The WhatsApp Closing Machine, worth 45,000. Word-for-word scripts that turn \"How much?\" into \"I have sent the money.\"",
+      "The Irresistible Offer Builder, worth 35,000. Turn your ordinary product into an offer people feel stupid saying no to.",
+      "The Nigerian Money Calendar, worth 25,000. Know exactly when Nigerians are ready to spend, and be there first.",
+      "All of that, free, on top of the training. And you still have not come in to collect it.",
+      "Collect everything here: [checkout link]",
+    ],
+  },
+  reminder_168h: {
+    subject: "Become the person people ask, \"Who runs your ads?\"",
+    preview: "And you will say, AI.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Picture something with me.",
+      "A few weeks from now, your ads are running. Orders are coming. And one by one, people in your WhatsApp groups start sliding into your DM with the same quiet question: \"Abeg, who runs your ads?\"",
+      "And you smile, because you know the answer is you, with your AI doing the heavy lifting.",
+      "That is not a dream. That is what happens to people who learn this. Emkay, a Facebook ads practitioner, put it simply after seeing the work: \"That guy Sabi this thing well well.\" Divine called the course mind-blowing and recommended it to business owners, real estate marketers and affiliate marketers.",
+      "And there is more here than pride. When you finish the 9 modules, you get the AI Ads Automation Practitioner Certificate, with your name on it, a unique ID and a QR code anyone can scan to confirm it is real.",
+      "That certificate is not decoration. It is proof you can do what most people around you cannot. Show it when you pitch business owners who need their ads run. Put it on your WhatsApp status, your Instagram, your LinkedIn, your Upwork. Charge more, because people trust and pay a certified practitioner faster.",
+      "You could run your own ads and also get paid to run other people's. This is where that starts.",
+      "Begin here: [checkout link]",
+    ],
+    note: "(Testimonials are from real students. Your results depend on your effort, product and market.)",
+  },
+  reminder_192h: {
+    subject: "If it does not work, you do not pay",
+    preview: "I am putting the risk on me.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "I have been doing all the talking. Now let me do something instead.",
+      "Let me take the risk off you and put it on myself.",
+      "Here is my 14-day \"Sales or Your Money Back\" guarantee, plain and simple. Go through the training. Set up your AI Ad Agent. Launch your campaign using the exact steps I teach. If you do all of that and make no sales within 14 days of launching, message me on WhatsApp with your payment details and proof that you followed the steps, and I refund your full 14,999.",
+      "Read that again. You either make sales after putting the system to work, or you get your course payment back.",
+      "I can only offer that because I have seen what this does when people actually use it. I am not afraid of your refund. I am more afraid for you if you keep standing outside, watching, while your business stays exactly where it is.",
+      "So there is truly nothing to lose here, except the fear that has been holding you back.",
+      "Step in. The risk is mine: [checkout link]",
+    ],
+    note: "(The guarantee covers the 14,999 course payment. Your Meta advertising budget is separate.)",
+  },
+  reminder_216h: {
+    subject: "Your last questions, answered",
+    preview: "No dodging. Straight answers.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Let me clear the last few things standing between you and this, honestly.",
+      "\"Do I need to know how to run Facebook ads?\" No. The AI handles the ad work. You just need your product, your budget and what you want to achieve.",
+      "\"Will it actually create and launch my campaigns?\" Yes. You learn to get it to write the copy, design the creative, build the campaign and publish it through your own Meta account.",
+      "\"Will it spend more than I want?\" No. You set your daily budget and a maximum, and you set a spending limit inside Meta as a second lock. The Command Vault and the Launch Checklist show you exactly how.",
+      "\"Can this get my account banned?\" Most bans come from avoidable mistakes. The Ad Account Protection System shows you how to avoid them and what to do if something goes wrong.",
+      "\"Do I still need a media buyer?\" For the routine ad work, no. Your AI agent builds, launches, watches and adjusts for you.",
+      "\"What if I follow everything and still make no sales?\" Then the guarantee covers you. Full refund of your 14,999.",
+      "No more hiding places for that doubt. Just the next step.",
+      "Take it here: [checkout link]",
+    ],
+  },
+  reminder_240h: {
+    subject: "520,000 naira of value for 14,999",
+    preview: "Let me lay out the full math.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "Let me put everything on the table so you can see it plainly, in naira.",
+      "The 9 training modules, valued at 195,000. The AI Ad Agent Command Vault, 45,000. The Hook and Angle Bank, 30,000. The Money-Saver Launch Checklist, 20,000. The 30-Day Profit Tracker, 25,000. The Ad Account Protection System, 75,000. The WhatsApp Closing Machine, 45,000. The Irresistible Offer Builder, 35,000. The Nigerian Money Calendar, 25,000. Your Practitioner Certificate, 25,000. Lifetime access and WhatsApp support, included.",
+      "Add it all up and it comes to 520,000 naira in value.",
+      "You are not paying 520,000. You are not paying 50,000. You are not even paying 30,000.",
+      "Your one-time payment today is 14,999. You save 505,001.",
+      "And now compare that one-time 14,999 with what a media buyer charges you every single month, before you even fund the ads. One is a cost that repeats forever. The other is a system you own, that keeps working month after month, with no salary and no excuses.",
+      "This is not a close call. It only feels like one because you have not clicked yet.",
+      "Click now: [checkout link]",
+    ],
+  },
+  reminder_264h: {
+    subject: "I do not want you to look back and wonder",
+    preview: "One honest final word.",
+    signOff: SEE_YOU_INSIDE,
+    paragraphs: [
+      "This is one of my last emails to you about this, so let me speak from the heart.",
+      "I have sent you proof. Chidera's same-morning sale. Bimpe's million in two days. A campaign that turned 1.6 million into 8.2 million. I have handed you 8 bonuses, a certificate, and a guarantee that puts all the risk on me.",
+      "I have done my part. What is left is the one thing only you can do. Decide.",
+      "I know how this goes if you do not. The emails stop. Life moves on. And months from now, you are still boosting posts, still paying people who do not deliver, still wondering why it never clicks for you, while someone with less talent than you but more courage is quietly collecting the customers.",
+      "I do not want that for you. I really do not.",
+      "You have a product. You have a business worth growing. And for the first time, you do not have to master ads yourself to make them work. The AI does the hard part. You just have to say yes.",
+      "Do not let this be another \"what if\" you carry.",
+      "Say yes here: [checkout link]",
+    ],
+  },
+  final_288h: {
+    subject: "Should I close your file?",
+    preview: "Last one from me.",
+    signOff: "See you inside, I hope,",
+    paragraphs: [
+      "This is the last email I will send you about the masterclass.",
+      "I do not like crowding anyone's inbox, and I respect your decision either way. If this is not for you right now, that is okay. You will not hear from me on this again.",
+      "But before I close your file, I want to leave the door open one final time.",
+      "Everything is still here. The 9 modules. The 8 bonuses worth over 295,000. The certificate. Lifetime access. The 14-day guarantee that means you only keep it if it works for you. And the AI that does the ad work you have been dreading, for you.",
+      "All of it, for a one-time 14,999. Pay with bank transfer and your access opens instantly.",
+      "If something in you has been quietly saying \"I should really do this,\" listen to that voice this one last time. It is usually the honest one.",
+      "Here is the door, open: [checkout link]",
+      "Either way, I wish you and your business well.",
+    ],
+  },
+};
 
-function imageBlock(images: Array<{ src: string; alt: string }>) {
-  if (!images.length) return "";
-  const tags = images
-    .map(
-      (i) =>
-        `<img src="${i.src}" alt="${esc(i.alt)}" style="display:block;max-width:100%;height:auto;border-radius:10px;margin:0 0 12px"/>`,
-    )
-    .join("");
-  return `<div style="margin:16px 0 4px">${tags}</div>`;
+function letterFor(step: RecoveryStep): Letter {
+  if (step === "manual") return LETTERS.initial;
+  if (step === "final_120h" || step === "final_48h") return LETTERS.final_288h;
+  return LETTERS[step] ?? LETTERS.initial;
 }
 
-/** Extra result-image block rendered after the opening paragraph, per step. */
-function stepImages(input: RecoveryEmailInput) {
-  switch (input.step) {
-    case "help_12h":
-      return imageBlock([RESULT_IMAGES.bimpe, RESULT_IMAGES.emkay, RESULT_IMAGES.divine, RESULT_IMAGES.fiance]);
-    case "reminder_144h":
-      return imageBlock([RESULT_IMAGES.bimpe]);
-    default:
-      return "";
-  }
+export function recoverySubject(step: RecoveryStep, _productTitle?: string, _amount?: string) {
+  return letterFor(step).subject;
 }
 
-function button(href: string, label: string, color: string) {
-  return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:16px 0 8px"><tr><td style="border-radius:8px;background:${color}"><a href="${esc(href)}" style="display:inline-block;padding:14px 26px;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px;font-family:Arial,Helvetica,sans-serif">${label}</a></td></tr></table>`;
+export function recoveryPreview(step: RecoveryStep) {
+  return letterFor(step).preview;
 }
 
-function section(title: string, body: string) {
-  return `<div style="margin:24px 0 0;padding:20px;border:1px solid #e2e8f0;border-radius:10px;background:#ffffff">
-<p style="margin:0 0 8px;font-size:13px;font-weight:bold;letter-spacing:0.04em;color:${BRAND}">${title}</p>${body}</div>`;
-}
+const P = 'style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#1e293b"';
+const LINK = 'style="color:#dc2626;font-weight:bold"';
 
-const P = 'style="margin:0 0 12px;font-size:15px;line-height:1.7;color:#334155"';
+function renderParagraph(text: string, retryUrl: string) {
+  const anchor = `<a href="${esc(retryUrl)}" ${LINK}>complete your payment here</a>`;
+  const inner = text.split("[checkout link]").map(esc).join(anchor);
+  return `<p ${P}>${inner}</p>`;
+}
 
 export function renderRecoveryEmail(input: RecoveryEmailInput) {
-  const product = esc(input.productTitle);
-  const amount = formatNaira(input.amountKobo);
+  const letter = letterFor(input.step);
+  const subject = letter.subject;
+  const preview = letter.preview;
   const wa = whatsappLink({
     productTitle: input.productTitle,
     amountKobo: input.amountKobo,
     bankReference: input.bankReference,
   });
-  const greeting = input.firstName ? `Hello ${esc(input.firstName)},` : "Hello,";
-  const subject = recoverySubject(input.step, input.productTitle, amount);
+  const greeting = input.firstName ? `Hey ${esc(input.firstName)},` : "Hey there,";
 
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>${esc(subject)}</title></head>
-<body style="margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-<div style="max-width:600px;margin:0 auto;padding:24px 14px">
-<p style="margin:0 0 16px;font-size:20px;font-weight:bold;color:${BRAND}">DigitalSkillX</p>
-<div style="background:#ffffff;border-radius:12px;padding:28px 22px;border:1px solid #e2e8f0">
+<body style="margin:0;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;visibility:hidden;opacity:0">${esc(preview)}</div>
+<div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff">
 <p ${P}>${greeting}</p>
-<p ${P}>${intro(input, product, amount)}</p>
-${stepImages(input)}
-<table role="presentation" style="width:100%;margin:8px 0 4px;border-collapse:collapse;background:#f8fafc;border-radius:8px">
-<tr><td style="padding:12px 14px;font-size:14px;color:#64748b">Product</td><td style="padding:12px 14px;font-size:15px;font-weight:bold;color:#0f172a;text-align:right">${product}</td></tr>
-<tr><td style="padding:0 14px 12px;font-size:14px;color:#64748b">Amount</td><td style="padding:0 14px 12px;font-size:15px;font-weight:bold;color:#0f172a;text-align:right">${amount}</td></tr>
-</table>
-${section(
-  "PAY ONLINE",
-  `<p ${P}>Click the button below. It opens a new, secure Paystack checkout for ${product} at ${amount}. You can pay with card, bank transfer or USSD on Paystack.</p>${button(input.retryUrl, "COMPLETE MY PAYMENT", BRAND)}`,
-)}
-${
-  RECOVERY_BUSINESS.bankTransferEnabled
-    ? section(
-        "OR PAY DIRECTLY TO OUR ACCOUNT",
-        `<p ${P}>If Paystack is giving you trouble, transfer ${amount} directly to:</p><p ${P}>Bank: ${RECOVERY_BUSINESS.bankName}<br/>Account Number: ${RECOVERY_BUSINESS.bankAccountNumber}<br/>Account Name: ${RECOVERY_BUSINESS.bankAccountName}</p><p ${P}>After paying, send your payment receipt and your email address to us on WhatsApp (${RECOVERY_BUSINESS.whatsappLocal}) and we will activate your access within the hour.</p>${button(wa, "SEND PAYMENT PROOF ON WHATSAPP", "#16a34a")}`,
-      )
-    : ""
-}
-${section(
-  "NEED HELP? CONTACT US ON WHATSAPP",
-  `<p ${P}>If anything is not clear, or your card keeps failing, chat with us on WhatsApp (${RECOVERY_BUSINESS.whatsappLocal}). We will help you finish your purchase.</p>${button(wa, "CHAT WITH US ON WHATSAPP", "#16a34a")}`,
-)}
-<p style="margin:24px 0 0;font-size:15px;line-height:1.7;color:#334155">Thank you for choosing DigitalSkillX.<br/>The DigitalSkillX Team</p>
+${letter.paragraphs.map((p) => renderParagraph(p, input.retryUrl)).join("\n")}
+<p ${P}>${esc(letter.signOff)}<br/>Bamidele</p>
+${letter.note ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#94a3b8">${esc(letter.note)}</p>` : ""}
+<div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0;text-align:center">
+<p style="margin:0 0 8px;font-size:13px;line-height:1.6"><a href="${esc(wa)}" style="color:#16a34a;font-weight:bold">Questions? Message me here</a></p>
+<p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a></p>
 </div>
-<p style="font-size:12px;line-height:1.6;color:#94a3b8;text-align:center;margin:22px 0 0">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a><br/>DigitalSkillX by Pdigital MarketStore Ltd · RC 8015428 · Lagos, Nigeria</p>
 </div></body></html>`;
 
-  return { subject, html };
+  return { subject, preview, html };
 }
