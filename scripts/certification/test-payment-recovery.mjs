@@ -221,7 +221,7 @@ await test("1. successful payment: fulfils once, no recovery email", async () =>
   assert.equal(h.calls.emails.length, 0, "no recovery email");
 });
 
-await test("2. confirmed failed payment: Email 1 one hour later — approved letter, retry link and WhatsApp footer", async () => {
+await test("2. confirmed failed payment: Email 1 one hour later — approved letter, payment page link and WhatsApp footer", async () => {
   const h = harness({ verify: () => ok("failed", { gatewayResponse: "Declined" }) });
   await h.start("ref_fail");
   h.advance(10 * MIN);
@@ -241,7 +241,8 @@ await test("2. confirmed failed payment: Email 1 one hour later — approved let
   assert.match(e.html, /You were right there\./);
   assert.match(e.html, /refund your 14,999 in full/);
   assert.match(e.html, /complete your payment here/);
-  assert.match(e.html, /\/api\/payment-recovery\/retry\?t=[0-9a-f]{48}/);
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment section links to the WordPress payment page");
+  assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
   assert.match(e.html, /See you inside,<br\/>Bamidele/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
   assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team/, "the old shell blocks are gone");
@@ -598,21 +599,21 @@ await test("fifteen emails over about twenty-four days, simulated clock, Lagos q
     if (i) assert.ok(at - sentAt[i - 1] >= 2 * HOUR, "minimum spacing");
   });
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
-  // Every email is the plain approved letter: two pay options at the CTA,
-  // Bamidele sign-off, WhatsApp footer line and opt-out last — and none of
-  // the old shell or the superseded footer transfer line.
+  // Every email is the plain approved letter: the payment section linking
+  // to the WordPress payment page at the CTA, Bamidele sign-off, WhatsApp
+  // footer line and the tokenised opt-out last — and none of the old
+  // shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
-    assert.match(e.html, /\/api\/payment-recovery\/retry\?t=[0-9a-f]{48}/, `email ${i + 1} carries the tokenised checkout link`);
-    assert.match(e.html, /complete your payment here/, `email ${i + 1} has the checkout anchor text`);
-    assert.match(e.html, /You can pay either way, whichever is easier for you:/, `email ${i + 1} offers both pay options`);
-    assert.match(e.html, /Pay online:/, `email ${i + 1} has the pay-online line`);
-    assert.match(e.html, /Pay directly:<\/strong> Send ₦14,999 to OPay 9067285890, Bamidele Oyelami/, `email ${i + 1} has the pay-directly line with amount and OPay details`);
-    assert.match(e.html, /WhatsApp me your receipt here/, `email ${i + 1} has the receipt WhatsApp link`);
+    assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, `email ${i + 1} payment section links to the WordPress payment page`);
+    assert.match(e.html, /complete your payment here/, `email ${i + 1} has the payment anchor text`);
+    assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\. Either way, your access opens fast\./, `email ${i + 1} has the full payment-section sentence`);
+    assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
+    assert.match(e.html, /\/api\/payment-recovery\/opt-out\?t=[0-9a-f]{48}/, `email ${i + 1} opt-out still carries the group token`);
     assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
     assert.match(e.html, /Stop payment reminders for this order/, `email ${i + 1} has the opt-out line`);
     assert.ok(
-      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("You can pay either way"),
-      `email ${i + 1} keeps the opt-out after the payment options`,
+      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("Finish your payment here"),
+      `email ${i + 1} keeps the opt-out after the payment section`,
     );
     assert.doesNotMatch(e.html, /Prefer a direct transfer/, `email ${i + 1} footer no longer carries the old transfer line`);
     assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY TO OUR ACCOUNT|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team|images\/recovery/, `email ${i + 1} has no old shell blocks or result images`);
@@ -1300,7 +1301,7 @@ await test("test addresses are excluded: no group, no email, in-flight test grou
   assert.equal(h2.db.t("payment_recovery_groups")[0].is_open, false, "manual path closes the test group");
 });
 
-await test("admin test-send: Email 1 to the owner only, real tokenised retry link from a dedicated test group", async () => {
+await test("admin test-send: Email 1 to the owner only, WP payment link + tokenised opt-out from a dedicated test group", async () => {
   const h = harness({ verify: () => ok("failed") });
   const r = await engine.sendRecoveryTestEmail(h.db, h.deps);
   assert.equal(r.ok, true);
@@ -1309,14 +1310,14 @@ await test("admin test-send: Email 1 to the owner only, real tokenised retry lin
   assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
   assert.equal(e.subject, "You were one step away");
   assert.match(e.html, /Hey Bamidele,/);
-  // The retry link is the real tokenised recovery URL for the test group —
-  // never the plain course page (which is what hid the login wall before).
-  const retryMatch = e.html.match(/\/api\/payment-recovery\/retry\?t=([0-9a-f]{48})/);
-  assert.ok(retryMatch, "retry link is the tokenised recovery URL");
+  // The payment link is the WordPress recovery payment page — the same
+  // link every sequence email carries. The opt-out stays the real
+  // tokenised URL for the test group.
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment link is the WordPress payment page");
+  assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the test email");
   assert.doesNotMatch(e.html, /digitalskillx\.com\/course\//, "no plain course-page link anywhere in the test email");
   const optOutMatch = e.html.match(/\/api\/payment-recovery\/opt-out\?t=([0-9a-f]{48})/);
   assert.ok(optOutMatch, "opt-out link is the real tokenised opt-out URL");
-  assert.equal(optOutMatch[1], retryMatch[1], "retry and opt-out carry the same group token");
   assert.match(e.html, /Questions\? Message me here/);
   assert.ok(e.tags.some((t) => t.name === "step" && t.value === "test_initial"), "tagged as a test send");
   assert.match(e.idempotencyKey, /^payment-recovery\/test-initial\/\d{4}-\d{2}-\d{2}$/);
@@ -1326,7 +1327,7 @@ await test("admin test-send: Email 1 to the owner only, real tokenised retry lin
   assert.equal(groups.length, 1, "one test group created");
   const g = groups[0];
   assert.equal(g.customer_email, "bamzonline01+recoverytest@gmail.com", "group uses the plus-alias that does not own the course");
-  assert.equal(g.retry_token, retryMatch[1], "email token is the group's retry token");
+  assert.equal(g.retry_token, optOutMatch[1], "opt-out token is the group's retry token");
   assert.equal(g.product_id, COURSE);
   assert.equal(g.course_id, COURSE);
   assert.equal(g.amount_kobo, PRICE);
@@ -1369,22 +1370,20 @@ await test("render smoke: manual renders Email 1, legacy finals render Email 15,
   const { renderRecoveryEmail } = await import(ts("lib/payment-recovery/templates.ts"));
   const base = {
     firstName: "Ada", productTitle: "AI Ads Automation Masterclass", amountKobo: PRICE,
-    bankReference: "DSX-REC-SMOKE", retryUrl: "https://www.digitalskillx.com/api/payment-recovery/retry?t=abc",
+    bankReference: "DSX-REC-SMOKE", paymentUrl: "https://aimoneycode.com.ng/complete-your-payment/",
     optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=abc", reason: "abandoned",
   };
   const manual = renderRecoveryEmail({ ...base, step: "manual" });
   assert.equal(manual.subject, "You were one step away");
   assert.equal(manual.preview, "Your AI ad agent is ready. Let me help you finish.");
-  // Two pay options at the CTA: tokenised retry link + direct OPay transfer.
-  assert.match(manual.html, /You can pay either way, whichever is easier for you:/);
-  assert.match(manual.html, /Pay online:<\/strong> <a href="https:\/\/www\.digitalskillx\.com\/api\/payment-recovery\/retry\?t=abc"/, "pay-online line carries the retry href");
-  assert.match(manual.html, /complete your payment here<\/a> — card, bank transfer, OPay or USSD, your choice, on the next page\./);
-  assert.match(manual.html, /Pay directly:<\/strong> Send ₦14,999 to OPay 9067285890, Bamidele Oyelami\. Then <a href="https:\/\/wa\.me\/2349023986992\?text=/, "pay-directly line carries amount, OPay details and the WhatsApp href");
-  assert.match(manual.html, /WhatsApp me your receipt here<\/a> and I activate your access within the hour\./);
-  assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line removed (superseded by the payment block)");
+  // Payment section at the CTA: one paragraph linking to the WP page.
+  assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\. Either way, your access opens fast\./, "payment section carries the WP payment URL and the full sentence");
+  assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");
+  assert.match(manual.html, /opt-out\?t=abc/, "opt-out URL still carries the group token");
+  assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line stays removed");
   assert.ok(
-    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("You can pay either way"),
-    "opt-out stays last, after the payment options",
+    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("Finish your payment here"),
+    "opt-out stays last, after the payment section",
   );
   const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });
   assert.equal(legacy.subject, "Should I close your file?");

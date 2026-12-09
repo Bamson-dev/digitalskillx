@@ -56,6 +56,14 @@ export const RECOVERY_TEST_GROUP_EMAIL = "bamzonline01+recoverytest@gmail.com";
 /** AI Ads Automation Masterclass course id (test-send product). */
 export const RECOVERY_TEST_COURSE_ID = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
 
+/**
+ * WordPress recovery payment page. Every recovery email links here
+ * instead of the DigitalSkillX tokenised retry route: the page has no
+ * login, no account check and no enrolled-email logic — the buyer pays
+ * online via Paystack or by direct OPay transfer from that one page.
+ */
+export const RECOVERY_PAYMENT_PAGE_URL = "https://aimoneycode.com.ng/complete-your-payment/";
+
 export type RecoveryConfig = {
   enabled: boolean;
   failedDelayMs: number;
