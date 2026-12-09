@@ -606,7 +606,7 @@ await test("fifteen emails over about twenty-four days, simulated clock, Lagos q
   for (const [i, e] of h.calls.emails.entries()) {
     assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, `email ${i + 1} payment section links to the WordPress payment page`);
     assert.match(e.html, /complete your payment here/, `email ${i + 1} has the payment anchor text`);
-    assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\. Either way, your access opens fast\./, `email ${i + 1} has the full payment-section sentence`);
+    assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, `email ${i + 1} has the full payment-section sentence`);
     assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
     assert.match(e.html, /\/api\/payment-recovery\/opt-out\?t=[0-9a-f]{48}/, `email ${i + 1} opt-out still carries the group token`);
     assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
@@ -1377,7 +1377,7 @@ await test("render smoke: manual renders Email 1, legacy finals render Email 15,
   assert.equal(manual.subject, "You were one step away");
   assert.equal(manual.preview, "Your AI ad agent is ready. Let me help you finish.");
   // Payment section at the CTA: one paragraph linking to the WP page.
-  assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\. Either way, your access opens fast\./, "payment section carries the WP payment URL and the full sentence");
+  assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, "payment section carries the WP payment URL and the full sentence");
   assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");
   assert.match(manual.html, /opt-out\?t=abc/, "opt-out URL still carries the group token");
   assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line stays removed");

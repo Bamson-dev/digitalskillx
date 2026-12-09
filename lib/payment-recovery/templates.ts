@@ -354,7 +354,7 @@ type PaymentContext = {
  * page; the footer below keeps its own WhatsApp line.
  */
 function paymentSection(ctx: PaymentContext) {
-  return `<p ${P}>Finish your payment here: <a href="${esc(ctx.paymentUrl)}" ${LINK}>complete your payment here</a>. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt. Either way, your access opens fast.</p>`;
+  return `<p ${P}>Finish your payment here: <a href="${esc(ctx.paymentUrl)}" ${LINK}>complete your payment here</a>. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt.</p>`;
 }
 
 function renderParagraph(text: string, ctx: PaymentContext) {
