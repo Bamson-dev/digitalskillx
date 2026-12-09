@@ -98,10 +98,32 @@ export const AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT: PaystackExternalProdu
   metaPixelId: "1043090941844015",
 };
 
+export const AI_AD_AGENCY_PROGRAM_PRODUCT: PaystackExternalProduct = {
+  key: "ai-ad-agency-program",
+  title: "AI Ad Agency Program",
+  titleAliases: ["AI Ad Agency Program"],
+  defaultCourseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  expectedAmountKobo: 2_999_900,
+  expectedAmountNgn: 29_999,
+  currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/ai-ad-agency-program",
+  paymentPageSlug: "ai-ad-agency-program",
+  paymentPageSlugAliases: ["ai-ad-agency-program"],
+  // For this product the field holds the DigitalSkillX course page (it is only
+  // ever sent to Meta as the Purchase event_source_url — see
+  // lib/purchase-tracking-payload.ts — never used as a buyer redirect).
+  successRedirectUrl: "https://www.digitalskillx.com/course/928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  // ₦29,999 is unique in this catalog, but slug, metadata or title evidence is
+  // still required. Never amount alone.
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
 export const PAYSTACK_EXTERNAL_PRODUCTS: readonly PaystackExternalProduct[] = [
   BUILD_SOFTWARE_WITH_AI_PRODUCT,
   AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT,
   AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT,
+  AI_AD_AGENCY_PROGRAM_PRODUCT,
 ];
 
 export type PaystackChargePayload = {

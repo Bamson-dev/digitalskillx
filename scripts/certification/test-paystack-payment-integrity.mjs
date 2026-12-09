@@ -20,6 +20,7 @@ const MASTER = products.AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT;
 const SOFTWARE = products.BUILD_SOFTWARE_WITH_AI_PRODUCT;
 const BUNDLE = products.AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT;
 const KIT_COURSE_ID = BUNDLE.additionalCourseIds[0];
+const AGENCY = products.AI_AD_AGENCY_PROGRAM_PRODUCT;
 
 // ---------------------------------------------------------------------------
 // In-memory Supabase fake. Each operation yields first so concurrent callers interleave.
@@ -143,6 +144,8 @@ function harness({ masterVisibility = "published", softwareVisibility = "publish
       // The Profit Kit course is Draft + coming-soon in production by design; bundle
       // enrolment must still grant it (the course gates its own content).
       { id: KIT_COURSE_ID, title: "AI Ads Profit Kit", visibility: "draft" },
+      // The AI Ad Agency Program course is Published in production.
+      { id: AGENCY.defaultCourseId, title: AGENCY.title, visibility: "published" },
     ],
   });
   const calls = { enroll: 0, email: 0, track: 0, createStudent: 0, verify: 0, enrollCourses: [], emailCourses: [] };
@@ -238,6 +241,27 @@ const bundleCharge = (h, reference, overrides = {}) =>
     reference,
     webhookEvent: "charge.success",
     verifiedOverride: bundleVerifiedFor(reference, overrides),
+    admin: h.admin,
+    deps: h.deps,
+  });
+
+const agencyVerifiedFor = (reference, overrides = {}) => ({
+  status: "success",
+  reference,
+  amount: AGENCY.expectedAmountKobo,
+  currency: "NGN",
+  metadata: { referrer: "https://paystack.shop/pay/ai-ad-agency-program" },
+  customer: { email: "buyer@example.com", first_name: "Ada", last_name: "Obi" },
+  page: null,
+  plan: null,
+  ...overrides,
+});
+
+const agencyCharge = (h, reference, overrides = {}) =>
+  fulfillPaystackExternalCharge({
+    reference,
+    webhookEvent: "charge.success",
+    verifiedOverride: agencyVerifiedFor(reference, overrides),
     admin: h.admin,
     deps: h.deps,
   });
@@ -871,6 +895,65 @@ await test("bundle: identification also works from the raw page slug alone", asy
   assert.equal(result.ok, true);
   assert.equal(result.productKey, BUNDLE.key);
   assert.equal(h.admin.tables.enrollments.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+await test("agency: a ₦29,999 agency-program payment enrols ONLY the Agency course, one Purchase", async () => {
+  const h = harness();
+  const result = await agencyCharge(h, "ref_agency_1");
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, AGENCY.key);
+  assert.equal(result.courseId, AGENCY.defaultCourseId);
+  assert.deepEqual(
+    h.admin.tables.enrollments.map((e) => e.course_id),
+    [AGENCY.defaultCourseId],
+    "no Masterclass or Kit enrolment",
+  );
+  assert.equal(h.calls.enroll, 1);
+  assert.deepEqual(h.calls.emailCourses, [AGENCY.defaultCourseId], "one access email, for the Agency course");
+  assert.equal(h.calls.track, 1, "Meta Purchase fires exactly once per payment");
+  const tx = h.admin.tables.transactions[0];
+  assert.equal(tx.status, "success");
+  assert.equal(tx.course_id, AGENCY.defaultCourseId);
+  assert.equal(tx.amount, AGENCY.expectedAmountKobo);
+  assert.equal(tx.paystack_data.product_key, AGENCY.key);
+});
+
+await test("agency: the same reference processed twice creates no duplicate enrolment or events", async () => {
+  const h = harness();
+  const first = await agencyCharge(h, "ref_agency_twice");
+  assert.equal(first.ok, true);
+  const second = await agencyCharge(h, "ref_agency_twice");
+  assert.equal(second.ok, true);
+  assert.equal(second.alreadyFulfilled, true);
+  assert.equal(h.admin.tables.enrollments.length, 1);
+  assert.equal(h.calls.enroll, 1, "no enrolment is re-attempted");
+  assert.equal(h.calls.email, 1);
+  assert.equal(h.calls.track, 1, "no second Purchase");
+});
+
+await test("agency: a ₦29,999 payment carrying the Masterclass page slug is rejected with nothing recorded", async () => {
+  const h = harness();
+  const result = await agencyCharge(h, "ref_agency_mismatch", {
+    metadata: { referrer: "https://paystack.shop/pay/ai-ads-masterclass" },
+  });
+  assert.notEqual(result.ok, true);
+  noSideEffects(h);
+  assert.equal(h.admin.tables.transactions.length, 0, "mismatched evidence is not recorded as an agency sale");
+});
+
+await test("agency: identification also works from the raw page slug alone", async () => {
+  const h = harness();
+  const result = await agencyCharge(h, "ref_agency_slug", {
+    metadata: {},
+    page: { slug: "ai-ad-agency-program" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, AGENCY.key);
+  assert.deepEqual(
+    h.admin.tables.enrollments.map((e) => e.course_id),
+    [AGENCY.defaultCourseId],
+  );
 });
 
 // ---------------------------------------------------------------------------
