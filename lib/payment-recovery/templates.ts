@@ -6,12 +6,13 @@
  * Each email is rendered as a plain personal letter: "Hey {firstName},"
  * greeting, the letter's paragraphs exactly as written, and Bamidele's
  * sign-off. The only additions are system necessities: the hidden
- * preheader (the document's preview text), the per-order tokenised
- * checkout link in place of every [checkout link] placeholder, and a
- * small footer with the WhatsApp support link and the opt-out link.
- * No product table, no payment-method sections, no team sign-off.
+ * preheader (the document's preview text), the two-option payment block
+ * rendered in place of every [checkout link] placeholder (pay online via
+ * the per-order tokenised checkout link, or pay directly by OPay
+ * transfer), and a small footer with the WhatsApp support link and the
+ * opt-out link last. No product table, no team sign-off.
  */
-import { whatsappLink } from "./config";
+import { formatNaira, whatsappLink } from "./config";
 
 export type RecoveryStep =
   | "initial"
@@ -341,10 +342,35 @@ export function recoveryPreview(step: RecoveryStep) {
 const P = 'style="margin:0 0 14px;font-size:15px;line-height:1.7;color:#1e293b"';
 const LINK = 'style="color:#dc2626;font-weight:bold"';
 
-function renderParagraph(text: string, retryUrl: string) {
-  const anchor = `<a href="${esc(retryUrl)}" ${LINK}>complete your payment here</a>`;
-  const inner = text.split("[checkout link]").map(esc).join(anchor);
-  return `<p ${P}>${inner}</p>`;
+type PaymentContext = {
+  retryUrl: string;
+  whatsappUrl: string;
+  amountKobo: number;
+};
+
+/**
+ * The two ways to pay, shown together wherever a letter asks for the
+ * payment: online through the tokenised retry link, or a direct OPay
+ * transfer with the receipt sent on WhatsApp. Neither is presented as
+ * better than the other.
+ */
+function paymentOptionsBlock(ctx: PaymentContext) {
+  return [
+    `<p ${P}>You can pay either way, whichever is easier for you:</p>`,
+    `<p ${P}><strong>Pay online:</strong> <a href="${esc(ctx.retryUrl)}" ${LINK}>complete your payment here</a> — card, bank transfer, OPay or USSD, your choice, on the next page.</p>`,
+    `<p ${P}><strong>Pay directly:</strong> Send ${esc(formatNaira(ctx.amountKobo))} to OPay 9067285890, Bamidele Oyelami. Then <a href="${esc(ctx.whatsappUrl)}" style="color:#16a34a;font-weight:bold">WhatsApp me your receipt here</a> and I activate your access within the hour.</p>`,
+  ].join("\n");
+}
+
+function renderParagraph(text: string, ctx: PaymentContext) {
+  if (!text.includes("[checkout link]")) return `<p ${P}>${esc(text)}</p>`;
+  const parts = text.split("[checkout link]");
+  const out: string[] = [];
+  parts.forEach((part, i) => {
+    if (part) out.push(`<p ${P}>${esc(part)}</p>`);
+    if (i < parts.length - 1) out.push(paymentOptionsBlock(ctx));
+  });
+  return out.join("\n");
 }
 
 export function renderRecoveryEmail(input: RecoveryEmailInput) {
@@ -363,12 +389,11 @@ export function renderRecoveryEmail(input: RecoveryEmailInput) {
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;visibility:hidden;opacity:0">${esc(preview)}</div>
 <div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff">
 <p ${P}>${greeting}</p>
-${letter.paragraphs.map((p) => renderParagraph(p, input.retryUrl)).join("\n")}
+${letter.paragraphs.map((p) => renderParagraph(p, { retryUrl: input.retryUrl, whatsappUrl: wa, amountKobo: input.amountKobo })).join("\n")}
 <p ${P}>${esc(letter.signOff)}<br/>Bamidele</p>
 ${letter.note ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#94a3b8">${esc(letter.note)}</p>` : ""}
 <div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0;text-align:center">
 <p style="margin:0 0 8px;font-size:13px;line-height:1.6"><a href="${esc(wa)}" style="color:#16a34a;font-weight:bold">Questions? Message me here</a></p>
-<p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#334155">Prefer a direct transfer? Send to OPay 9067285890, Bamidele Oyelami, then WhatsApp me your receipt and I activate your access within the hour.</p>
 <p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a></p>
 </div>
 </div></body></html>`;

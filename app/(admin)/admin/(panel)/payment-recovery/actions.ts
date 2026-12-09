@@ -56,8 +56,8 @@ export async function resendEmailAction(formData: FormData) {
 export async function sendTestRecoveryEmailAction(formData: FormData) {
   const admin = await requireAdmin();
   void formData;
-  const { deps } = await buildRecoveryDeps();
-  const r = await sendRecoveryTestEmail(deps);
+  const { db, deps } = await buildRecoveryDeps();
+  const r = await sendRecoveryTestEmail(db, deps);
   await logAudit({
     action: "payment_recovery_test_email",
     targetType: "payment_recovery",

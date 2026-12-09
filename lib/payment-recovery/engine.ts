@@ -9,6 +9,7 @@
 import {
   RECOVERY_SEQUENCE,
   RECOVERY_TEST_COURSE_ID,
+  RECOVERY_TEST_GROUP_EMAIL,
   RECOVERY_TEST_RECIPIENT,
   clampToSendWindow,
   isExcludedRecoveryEmail,
@@ -611,7 +612,11 @@ async function afterTerminal(db: Db, deps: RecoveryDeps, groupId: string, kind: 
   else patch.abandoned_at = group.abandoned_at ?? iso(now);
 
   if (group.recovery_status === "none") {
-    if (!isValidRecoveryEmail(group.customer_email)) {
+    if (group.customer_email.trim().toLowerCase() === RECOVERY_TEST_GROUP_EMAIL) {
+      // Admin test group (see ensureRecoveryTestGroup): record the payment
+      // outcome, but never schedule the recovery sequence for it — its only
+      // job is carrying a real retry link for the owner's test sends.
+    } else if (!isValidRecoveryEmail(group.customer_email)) {
       patch.recovery_status = "no_email";
     } else {
       const due =
@@ -1301,25 +1306,101 @@ export async function sendManualRecoveryEmail(db: Db, deps: RecoveryDeps, groupI
 }
 
 /**
- * Admin test send of Email 1 (step "initial") for the recovery sequence.
- * Hard-wired to the owner's own address (RECOVERY_TEST_RECIPIENT): there is
- * no caller-supplied recipient, it creates no recovery group or message
- * row, and it refuses outright if the configured recipient is ever changed
- * away from the owner's address.
+ * The dedicated admin test group: one open group for
+ * RECOVERY_TEST_GROUP_EMAIL + the Masterclass, reused on every test send
+ * (created once, then found by the same identity the open-group unique
+ * index enforces). It exists only so the test email can carry a REAL
+ * tokenised retry link: clicking it runs the exact createRetryCheckout
+ * path a real abandoner gets. It is never scheduled — recovery_status
+ * stays "none", next_message_at stays null, and no message rows are ever
+ * created for it, so the scheduler can never email the sequence to it.
+ *
+ * The groups `source` CHECK only allows 'checkout' | 'historical' |
+ * 'payment_page', so the row uses 'checkout' and is marked as the admin
+ * test group via product_context.admin_test and an
+ * `admin_test_group_created` event instead.
  */
-export async function sendRecoveryTestEmail(deps: RecoveryDeps) {
+async function ensureRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Group> {
+  const find = () =>
+    db
+      .from("payment_recovery_groups")
+      .select("*")
+      .eq("customer_email", RECOVERY_TEST_GROUP_EMAIL)
+      .eq("product_type", "course")
+      .eq("product_id", RECOVERY_TEST_COURSE_ID)
+      .eq("is_open", true)
+      .maybeSingle();
+  const existing = await find();
+  if (existing.data) return existing.data as Group;
+
+  const insert = await db
+    .from("payment_recovery_groups")
+    .insert({
+      customer_email: RECOVERY_TEST_GROUP_EMAIL,
+      customer_name: "Bamidele (admin test)",
+      customer_phone: null,
+      student_id: null,
+      course_id: RECOVERY_TEST_COURSE_ID,
+      product_type: "course",
+      product_id: RECOVERY_TEST_COURSE_ID,
+      product_context: { admin_test: true },
+      product_title: "AI Ads Automation Masterclass",
+      amount_kobo: 1_499_900,
+      currency: "NGN",
+      payment_status: "awaiting_payment",
+      recovery_status: "none",
+      source: "checkout",
+      bank_reference: generateBankReference(deps.randomToken),
+      retry_token: deps.randomToken(24),
+      first_attempt_at: iso(deps.now()),
+    })
+    .select("*")
+    .maybeSingle();
+  if (!insert.error && insert.data) {
+    const group = insert.data as Group;
+    await event(db, group.id, "admin_test_group_created", {
+      purpose: "Admin test-send group: carries a real tokenised retry link. Never scheduled (no message rows, recovery_status none).",
+    });
+    return group;
+  }
+  if (isDuplicate(insert.error)) {
+    // Lost a race (or a bank-reference/token collision): the winner with
+    // this identity is the group to reuse.
+    const winner = await find();
+    if (winner.data) return winner.data as Group;
+  }
+  throw new Error(insert.error?.message ?? "test_group_unavailable");
+}
+
+/**
+ * Admin test send of Email 1 (step "initial") for the recovery sequence.
+ * Hard-wired to the owner's own address (RECOVERY_TEST_RECIPIENT): there
+ * is no caller-supplied recipient, and it refuses outright if the
+ * configured recipient is ever changed away from the owner's address.
+ * The email renders against the dedicated test group (see
+ * ensureRecoveryTestGroup), so its retry and opt-out links are the real
+ * tokenised URLs — clicking the retry link reaches Paystack through the
+ * normal recovery path, never a login wall.
+ */
+export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
   if (RECOVERY_TEST_RECIPIENT !== "bamzonline01@gmail.com") {
     return { ok: false as const, error: "Test recipient is not the owner's address. Refusing to send." };
   }
-  const base = deps.siteUrl.replace(/\/$/, "");
+  let group: Group;
+  try {
+    group = await ensureRecoveryTestGroup(db, deps);
+  } catch {
+    return { ok: false as const, error: "The admin test group could not be prepared. Test email was not sent." };
+  }
+  const links = recoveryLinks(deps.siteUrl, group.retry_token);
   const email = renderRecoveryEmail({
     step: "initial",
     firstName: "Bamidele",
-    productTitle: "AI Ads Automation Masterclass",
-    amountKobo: 1_499_900,
-    bankReference: "TEST",
-    retryUrl: `${base}/course/${RECOVERY_TEST_COURSE_ID}`,
-    optOutUrl: `${base}/admin/payment-recovery`,
+    productTitle: group.product_title,
+    amountKobo: group.amount_kobo,
+    bankReference: group.bank_reference,
+    retryUrl: links.retryUrl,
+    optOutUrl: links.optOutUrl,
     reason: "abandoned",
   });
   const today = new Date(deps.now()).toISOString().slice(0, 10);
