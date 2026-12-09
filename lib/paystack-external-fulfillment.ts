@@ -234,6 +234,114 @@ async function issueStudentLoginPassword(
   return password;
 }
 
+/**
+ * Bundle add-on courses (product.additionalCourseIds). Runs only after the primary
+ * course is fully fulfilled, and is best-effort by design: a bundle add-on must
+ * never fail, block or duplicate the primary fulfilment, and Meta Purchase tracking
+ * stays with the primary flow (exactly once per payment).
+ *
+ * The primary flow's "course must be published" hold does NOT apply here. Bundle
+ * components may be Draft / coming-soon on purpose (the AI Ads Profit Kit is), and
+ * the enrolment is the buyer's entitlement; the course itself still gates its
+ * content until it is published. Two implementation notes:
+ * - fulfillPurchase performs no visibility check, so it enrols into a Draft course
+ *   as-is. It is called with skipTransaction so the payment's transaction row keeps
+ *   pointing at the primary course — an additional enrolment never re-claims it.
+ * - Per-course state is independent: already owning one add-on neither marks the
+ *   payment alreadyFulfilled nor skips the remaining add-ons. Enrolment failures
+ *   are logged and recorded on the transaction (additional_course_errors) for
+ *   operator follow-up instead of failing the payment; access-email failures are
+ *   logged and never affect the result.
+ */
+async function enrollAdditionalCourses(args: {
+  admin: Admin;
+  deps: ExternalFulfillmentDeps;
+  product: PaystackExternalProduct;
+  studentId: string;
+  reference: string;
+  buyerEmail: string;
+  buyerName: string | null;
+  firstName: string;
+  isNewAccount: boolean;
+  loginPassword?: string;
+  skipMagicLink?: boolean;
+}): Promise<void> {
+  const additionalCourseIds = args.product.additionalCourseIds ?? [];
+  if (additionalCourseIds.length === 0) return;
+  const errors: string[] = [];
+  for (const courseId of additionalCourseIds) {
+    try {
+      if (courseId === args.product.defaultCourseId) continue;
+      const lookup = await resolveCourseForProduct(args.admin, args.product.key, courseId);
+      if (lookup.error) throw new Error(lookup.error.message);
+      const extraCourse = lookup.course;
+      // resolveCourseForProduct can fall back to title matching; an additional
+      // course is granted only when the exact catalogued course ID resolves.
+      if (!extraCourse || extraCourse.id !== courseId) {
+        throw new Error(`Additional course ${courseId} was not found.`);
+      }
+      const existing = await enrollmentExists(args.admin, args.studentId, courseId);
+      if (existing) continue;
+      await args.deps.enroll({
+        studentId: args.studentId,
+        courseId,
+        reference: args.reference,
+        buyerEmail: args.buyerEmail,
+        buyerName: args.buyerName ?? undefined,
+        skipCustomerEmails: true,
+        skipTransaction: true,
+      });
+      secureLog("info", "paystack/external", "additional_enrollment_created", {
+        reference: args.reference,
+        courseId,
+        productKey: args.product.key,
+      });
+      if (args.buyerEmail) {
+        try {
+          const emailResult = await args.deps.sendAccessEmail({
+            studentId: args.studentId,
+            email: args.buyerEmail,
+            firstName: args.firstName,
+            courseId,
+            courseTitle: extraCourse.title,
+            isNewAccount: args.isNewAccount,
+            password: args.loginPassword,
+            skipMagicLink: args.skipMagicLink ?? false,
+            reference: args.reference,
+          });
+          if (!emailResult.sent) {
+            secureLog("warn", "paystack/external", "additional_email_failed", {
+              reference: args.reference,
+              courseId,
+              error: emailResult.error ?? "email_failed",
+            });
+          }
+        } catch (emailErr) {
+          secureLog("warn", "paystack/external", "additional_email_failed", {
+            reference: args.reference,
+            courseId,
+            error: emailErr instanceof Error ? emailErr.message : String(emailErr),
+          });
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      errors.push(`${courseId}: ${message}`);
+      secureLog("error", "paystack/external", "additional_enrollment_failed", {
+        reference: args.reference,
+        courseId,
+        productKey: args.product.key,
+        error: message,
+      });
+    }
+  }
+  if (errors.length > 0) {
+    await patchTransactionPaystackData(args.admin, args.reference, {
+      additional_course_errors: errors,
+    }).catch(() => undefined);
+  }
+}
+
 
 export type ExternalFulfillmentDeps = {
   verifyTransaction: typeof verifyTransaction;
@@ -876,6 +984,20 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
         ),
         stillOwner,
       });
+      // Bundle add-ons are (re)checked on every settled delivery: if an earlier
+      // run fulfilled the primary course but not an add-on, this completes it.
+      await enrollAdditionalCourses({
+        admin,
+        deps,
+        product,
+        studentId: existingTx.student_id,
+        reference,
+        buyerEmail,
+        buyerName,
+        firstName: buyerName?.split(/\s+/)[0] || buyerEmail.split("@")[0] || "there",
+        isNewAccount: false,
+        skipMagicLink: true,
+      });
       if (duplicateEmailError) {
         return {
           handled: true,
@@ -1069,6 +1191,26 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
         status: 500,
       };
     }
+
+    // Primary fulfilment is complete (enrolled, emailed, Purchase tracked once).
+    // Grant any bundle add-on courses; failures there never fail this payment.
+    await enrollAdditionalCourses({
+      admin,
+      deps,
+      product,
+      studentId: studentId as string,
+      reference,
+      buyerEmail,
+      buyerName,
+      firstName,
+      isNewAccount: isNewAccount || Boolean(loginPassword),
+      loginPassword,
+      skipMagicLink:
+        Boolean(loginPassword) ||
+        Boolean(params.issueLoginPassword) ||
+        Boolean(params.verifiedOverride) ||
+        Boolean(params.forceEmail),
+    });
 
     await deps.audit({
       action: "paystack_external_enrolled",
