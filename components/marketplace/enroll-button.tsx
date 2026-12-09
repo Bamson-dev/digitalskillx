@@ -205,6 +205,10 @@ export function EnrollButton({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  // Set when initialize reports the entered email already owns the course
+  // and the visitor is logged out: we explain in place instead of
+  // navigating to /courses/<id>, which would bounce them to /login.
+  const [alreadyEnrolled, setAlreadyEnrolled] = useState(false);
   // Dual gateway, by currency: NGN pays via Paystack, USD via Bachs.
   // Bachs availability comes from the server (it is offered only when
   // BACHS_SECRET_KEY is configured). Until that check resolves, USD mode
@@ -369,9 +373,18 @@ export function EnrollButton({
             }),
           });
         }
-        setShowCheckoutModal(false);
-        redirecting = true;
-        window.location.assign(`/courses/${courseId}`);
+        if (isLoggedIn) {
+          // Signed-in owner: going straight to the course is correct.
+          setShowCheckoutModal(false);
+          redirecting = true;
+          window.location.assign(`/courses/${courseId}`);
+          return;
+        }
+        // Logged-out visitor whose email already owns this course: never
+        // force-navigate to /courses/<id> (it bounces to /login and looks
+        // like a broken payment link). Stay in the modal and explain,
+        // with a plain login link the visitor may choose to use.
+        setAlreadyEnrolled(true);
         return;
       }
       if (json.authorizationUrl) {
@@ -410,6 +423,7 @@ export function EnrollButton({
 
     if (!isLoggedIn) {
       setShowCheckoutModal(true);
+      setAlreadyEnrolled(false);
       setError(null);
       return;
     }
@@ -419,7 +433,41 @@ export function EnrollButton({
 
   return (
     <div className={className}>
-      {showCheckoutModal ? (
+      {showCheckoutModal && alreadyEnrolled ? (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-labelledby="already-enrolled-title"
+            className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-xl"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowCheckoutModal(false);
+                setAlreadyEnrolled(false);
+              }}
+              className="absolute right-4 top-4 rounded p-1 text-neutral-400 hover:text-neutral-700"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <h2 id="already-enrolled-title" className="text-lg font-bold text-neutral-900">
+              You already have access
+            </h2>
+            <p className="mt-2 text-sm text-neutral-600">
+              This email already has access to this course. Check your inbox for your login
+              details — or{" "}
+              <a
+                href={`/login?next=/courses/${courseId}`}
+                className="font-semibold text-brand underline hover:text-brand-700"
+              >
+                log in here
+              </a>
+              .
+            </p>
+          </div>
+        </div>
+      ) : showCheckoutModal ? (
         <CheckoutDetailsModal
           isFree={isFree}
           onClose={() => {

@@ -598,13 +598,23 @@ await test("fifteen emails over about twenty-four days, simulated clock, Lagos q
     if (i) assert.ok(at - sentAt[i - 1] >= 2 * HOUR, "minimum spacing");
   });
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
-  // Every email is the plain approved letter: checkout link, Bamidele
-  // sign-off, WhatsApp footer line and opt-out — and none of the old shell.
+  // Every email is the plain approved letter: two pay options at the CTA,
+  // Bamidele sign-off, WhatsApp footer line and opt-out last — and none of
+  // the old shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
     assert.match(e.html, /\/api\/payment-recovery\/retry\?t=[0-9a-f]{48}/, `email ${i + 1} carries the tokenised checkout link`);
     assert.match(e.html, /complete your payment here/, `email ${i + 1} has the checkout anchor text`);
+    assert.match(e.html, /You can pay either way, whichever is easier for you:/, `email ${i + 1} offers both pay options`);
+    assert.match(e.html, /Pay online:/, `email ${i + 1} has the pay-online line`);
+    assert.match(e.html, /Pay directly:<\/strong> Send ₦14,999 to OPay 9067285890, Bamidele Oyelami/, `email ${i + 1} has the pay-directly line with amount and OPay details`);
+    assert.match(e.html, /WhatsApp me your receipt here/, `email ${i + 1} has the receipt WhatsApp link`);
     assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
     assert.match(e.html, /Stop payment reminders for this order/, `email ${i + 1} has the opt-out line`);
+    assert.ok(
+      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("You can pay either way"),
+      `email ${i + 1} keeps the opt-out after the payment options`,
+    );
+    assert.doesNotMatch(e.html, /Prefer a direct transfer/, `email ${i + 1} footer no longer carries the old transfer line`);
     assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY TO OUR ACCOUNT|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team|images\/recovery/, `email ${i + 1} has no old shell blocks or result images`);
   }
   assert.match(h.calls.emails[0].html, /Hey Ada,/);
@@ -1290,21 +1300,69 @@ await test("test addresses are excluded: no group, no email, in-flight test grou
   assert.equal(h2.db.t("payment_recovery_groups")[0].is_open, false, "manual path closes the test group");
 });
 
-await test("admin test-send: Email 1 to the owner only, no group or message rows", async () => {
+await test("admin test-send: Email 1 to the owner only, real tokenised retry link from a dedicated test group", async () => {
   const h = harness({ verify: () => ok("failed") });
-  const r = await engine.sendRecoveryTestEmail(h.deps);
+  const r = await engine.sendRecoveryTestEmail(h.db, h.deps);
   assert.equal(r.ok, true);
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
   assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
   assert.equal(e.subject, "You were one step away");
   assert.match(e.html, /Hey Bamidele,/);
-  assert.match(e.html, /https:\/\/www\.digitalskillx\.com\/course\/4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb/, "retry link is the public Masterclass course page");
+  // The retry link is the real tokenised recovery URL for the test group —
+  // never the plain course page (which is what hid the login wall before).
+  const retryMatch = e.html.match(/\/api\/payment-recovery\/retry\?t=([0-9a-f]{48})/);
+  assert.ok(retryMatch, "retry link is the tokenised recovery URL");
+  assert.doesNotMatch(e.html, /digitalskillx\.com\/course\//, "no plain course-page link anywhere in the test email");
+  const optOutMatch = e.html.match(/\/api\/payment-recovery\/opt-out\?t=([0-9a-f]{48})/);
+  assert.ok(optOutMatch, "opt-out link is the real tokenised opt-out URL");
+  assert.equal(optOutMatch[1], retryMatch[1], "retry and opt-out carry the same group token");
   assert.match(e.html, /Questions\? Message me here/);
   assert.ok(e.tags.some((t) => t.name === "step" && t.value === "test_initial"), "tagged as a test send");
   assert.match(e.idempotencyKey, /^payment-recovery\/test-initial\/\d{4}-\d{2}-\d{2}$/);
-  assert.equal(h.db.t("payment_recovery_groups").length, 0, "no recovery group created");
-  assert.equal(h.db.t("payment_recovery_messages").length, 0, "no message row created");
+
+  // Exactly one dedicated test group, marked as such, never scheduled.
+  const groups = h.db.t("payment_recovery_groups");
+  assert.equal(groups.length, 1, "one test group created");
+  const g = groups[0];
+  assert.equal(g.customer_email, "bamzonline01+recoverytest@gmail.com", "group uses the plus-alias that does not own the course");
+  assert.equal(g.retry_token, retryMatch[1], "email token is the group's retry token");
+  assert.equal(g.product_id, COURSE);
+  assert.equal(g.course_id, COURSE);
+  assert.equal(g.amount_kobo, PRICE);
+  assert.equal(g.payment_status, "awaiting_payment");
+  assert.equal(g.recovery_status, "none", "test group is never in a schedulable state");
+  assert.equal(g.next_message_at, null, "test group has no scheduled send");
+  assert.equal(g.source, "checkout", "closest valid source value (schema CHECK has no admin_test)");
+  assert.equal(g.product_context.admin_test, true, "group is marked as the admin test group");
+  assert.ok(h.db.t("payment_recovery_events").some((ev) => ev.kind === "admin_test_group_created"), "creation is auditable");
+  assert.equal(h.db.t("payment_recovery_messages").length, 0, "no message rows for the test group");
+
+  // The test group's retry link behaves like a real abandoner's: the
+  // plus-alias does not own the course, so checkout reaches Paystack.
+  const retry = await engine.createRetryCheckout(h.db, h.deps, g.retry_token);
+  assert.equal(retry.kind, "redirect", "test retry link reaches Paystack, no login wall");
+  assert.match(retry.url, /^https:\/\/checkout\.paystack\.com\//);
+
+  // A second test send reuses the same group — no duplicates.
+  const r2 = await engine.sendRecoveryTestEmail(h.db, h.deps);
+  assert.equal(r2.ok, true);
+  assert.equal(h.db.t("payment_recovery_groups").length, 1, "test group is reused, not duplicated");
+  assert.equal(h.db.t("payment_recovery_groups")[0].retry_token, g.retry_token, "same token across test sends");
+
+  // Scheduler cycles never email the sequence to the test group — not even
+  // after the retry attempt created above resolves as failed (afterTerminal
+  // never schedules this group).
+  const before = h.calls.emails.length;
+  for (let i = 0; i < 3; i++) {
+    h.advance(24 * HOUR);
+    await h.cycle();
+  }
+  assert.equal(h.calls.emails.length, before, "scheduler never sends to the test group");
+  assert.equal(h.db.t("payment_recovery_messages").filter((m) => m.group_id === g.id).length, 0, "still no message rows for the test group");
+  const after = h.db.t("payment_recovery_groups")[0];
+  assert.equal(after.recovery_status, "none", "a failed test retry never schedules the sequence");
+  assert.equal(after.next_message_at, null, "test group never gets a scheduled send time");
 });
 
 await test("render smoke: manual renders Email 1, legacy finals render Email 15, previews returned", async () => {
@@ -1317,6 +1375,17 @@ await test("render smoke: manual renders Email 1, legacy finals render Email 15,
   const manual = renderRecoveryEmail({ ...base, step: "manual" });
   assert.equal(manual.subject, "You were one step away");
   assert.equal(manual.preview, "Your AI ad agent is ready. Let me help you finish.");
+  // Two pay options at the CTA: tokenised retry link + direct OPay transfer.
+  assert.match(manual.html, /You can pay either way, whichever is easier for you:/);
+  assert.match(manual.html, /Pay online:<\/strong> <a href="https:\/\/www\.digitalskillx\.com\/api\/payment-recovery\/retry\?t=abc"/, "pay-online line carries the retry href");
+  assert.match(manual.html, /complete your payment here<\/a> — card, bank transfer, OPay or USSD, your choice, on the next page\./);
+  assert.match(manual.html, /Pay directly:<\/strong> Send ₦14,999 to OPay 9067285890, Bamidele Oyelami\. Then <a href="https:\/\/wa\.me\/2349023986992\?text=/, "pay-directly line carries amount, OPay details and the WhatsApp href");
+  assert.match(manual.html, /WhatsApp me your receipt here<\/a> and I activate your access within the hour\./);
+  assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line removed (superseded by the payment block)");
+  assert.ok(
+    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("You can pay either way"),
+    "opt-out stays last, after the payment options",
+  );
   const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });
   assert.equal(legacy.subject, "Should I close your file?");
   const noName = renderRecoveryEmail({ ...base, step: "initial", firstName: null });

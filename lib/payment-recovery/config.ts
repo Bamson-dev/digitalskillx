@@ -44,6 +44,15 @@ export function isExcludedRecoveryEmail(email: string | null | undefined) {
 /** The one allowed recipient of the admin "send test Email 1" action. */
 export const RECOVERY_TEST_RECIPIENT = "bamzonline01@gmail.com";
 
+/**
+ * Customer email of the dedicated admin test recovery group. A Gmail
+ * plus-alias of the owner's address that does NOT own the Masterclass,
+ * so the test email's tokenised retry link passes the already-paid check
+ * and reaches Paystack exactly like a real abandoner's link. The test
+ * email itself is always addressed to RECOVERY_TEST_RECIPIENT.
+ */
+export const RECOVERY_TEST_GROUP_EMAIL = "bamzonline01+recoverytest@gmail.com";
+
 /** AI Ads Automation Masterclass course id (test-send product). */
 export const RECOVERY_TEST_COURSE_ID = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
 

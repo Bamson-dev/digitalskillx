@@ -69,7 +69,16 @@ export async function POST(request: NextRequest) {
   const result = await createRetryCheckout(db, deps, token);
   if (result.kind === "redirect") return NextResponse.redirect(result.url, 303);
   if (result.kind === "already_paid") {
-    return NextResponse.redirect(new URL(result.courseId ? `/courses/${result.courseId}` : "/login", deps.siteUrl), 303);
+    // Never bounce a recovery-link click to /courses/<id> or /login: a
+    // logged-out buyer would hit the login wall and think the link is
+    // broken. Explain in place; logging in stays an optional link.
+    return new NextResponse(
+      customerPage({
+        title: "You already have access",
+        body: `<p>We have already received payment for this order, so there is nothing more to pay. Your login details were emailed to you when your payment was confirmed — please check your inbox (and your spam folder) for them.</p><p><a href="/login" style="color:#dc2626;font-weight:bold">Log in</a></p>`,
+      }),
+      htmlResponseInit(200),
+    );
   }
   return errorPage(result.code, result.code === "init_failed" ? 503 : 400);
 }
