@@ -183,8 +183,8 @@ function harness({ verify, product, enabled = true, env } = {}) {
 async function failThenEmail(h) {
   h.advance(10 * MIN);
   await h.cycle(); // Paystack confirms failure
-  h.advance(11 * MIN);
-  await h.cycle(); // initial email after the 10 minute delay
+  h.advance(61 * MIN);
+  await h.cycle(); // initial email after the one hour delay
   assert.equal(h.calls.emails.length, 1);
 }
 
@@ -221,35 +221,35 @@ await test("1. successful payment: fulfils once, no recovery email", async () =>
   assert.equal(h.calls.emails.length, 0, "no recovery email");
 });
 
-await test("2. confirmed failed payment: email ~10 min later with product, price, Paystack retry and WhatsApp", async () => {
+await test("2. confirmed failed payment: Email 1 one hour later — approved letter, retry link and WhatsApp footer", async () => {
   const h = harness({ verify: () => ok("failed", { gatewayResponse: "Declined" }) });
   await h.start("ref_fail");
   h.advance(10 * MIN);
   await h.cycle();
   assert.equal(h.group().payment_status, "failed");
   assert.equal(h.calls.emails.length, 0, "not sent at the moment of failure");
-  h.advance(9 * MIN);
+  h.advance(59 * MIN);
   await h.cycle();
-  assert.equal(h.calls.emails.length, 0, "not before the 10 minute delay");
+  assert.equal(h.calls.emails.length, 0, "not before the one hour delay");
   h.advance(2 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
-  assert.equal(e.subject, "Your AI Ads Automation Masterclass payment is not complete");
-  assert.match(e.html, /AI Ads Automation Masterclass/);
-  assert.match(e.html, /₦14,999/);
-  assert.match(e.html, /COMPLETE MY PAYMENT/);
+  assert.equal(e.subject, "You were one step away");
+  assert.match(e.html, /Your AI ad agent is ready\. Let me help you finish\./, "hidden preheader carries the preview text");
+  assert.match(e.html, /Hey Ada,/);
+  assert.match(e.html, /You were right there\./);
+  assert.match(e.html, /refund your 14,999 in full/);
+  assert.match(e.html, /complete your payment here/);
   assert.match(e.html, /\/api\/payment-recovery\/retry\?t=[0-9a-f]{48}/);
+  assert.match(e.html, /See you inside,<br\/>Bamidele/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
-  assert.doesNotMatch(e.html, /OPTION 2: PAY THROUGH BANK TRANSFER/);
-  assert.match(e.html, /NEED HELP\? CONTACT US ON WHATSAPP/);
+  assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team/, "the old shell blocks are gone");
+  assert.match(e.html, /Questions\? Message me here/);
   assert.match(e.html, /https:\/\/wa\.me\/2349023986992\?text=/);
-  assert.match(e.html, /COMPLETE MY PAYMENT/);
   const wa = decodeURIComponent(e.html.match(/wa\.me\/2349023986992\?text=([^"&]+)/)[1]);
   assert.match(wa, /AI Ads Automation Masterclass for ₦14,999/);
-  assert.match(e.html, /Hello Ada,/);
   assert.match(e.html, /Stop payment reminders/);
-  assert.doesNotMatch(e.html, /discount|% off|expires today|only \d+ left/i, "no invented offers");
   assert.equal(e.idempotencyKey, `payment-recovery/${h.group().id}/initial/0`);
 });
 
@@ -260,10 +260,10 @@ await test("3. abandoned checkout: only after the inactivity period and a Paysta
   await h.cycle();
   assert.equal(h.db.t("payment_recovery_attempts")[0].status, "awaiting_payment", "not abandoned at 10 min");
   assert.equal(h.group().payment_status, "awaiting_payment");
-  h.advance(21 * MIN);
+  h.advance(51 * MIN);
   await h.cycle();
   assert.equal(h.group().payment_status, "abandoned");
-  assert.equal(h.calls.emails.length, 1, "abandoned email after 30 min + verification");
+  assert.equal(h.calls.emails.length, 1, "abandoned email after 60 min + verification");
   assert.ok(h.db.t("payment_recovery_attempts")[0].verify_count >= 2, "Paystack was checked");
 
   const r = await engine.createRetryCheckout(h.db, h.deps, h.group().retry_token);
@@ -355,7 +355,7 @@ await test("5. payment after the first recovery email stops all reminders", asyn
   await h.start("ref_a");
   h.advance(10 * MIN);
   await h.cycle();
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1);
   await engine.createRetryCheckout(h.db, h.deps, h.group().retry_token);
@@ -481,7 +481,7 @@ await test("11. duplicate webhooks and concurrent jobs: no duplicate email, fulf
   await h.start("ref_dup");
   h.advance(10 * MIN);
   await h.cycle();
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await Promise.all([h.cycle(), h.cycle(), h.cycle(), engine.processDueMessages(h.db, h.deps)]);
   assert.equal(h.calls.emails.length, 1, "one initial email under concurrency");
   await Promise.all([
@@ -546,12 +546,12 @@ await test("12. security: signatures, secrets, admin guards, server-side price",
 
 const lagosHour = (ms) => ((new Date(ms).getUTCHours() + 1) % 24) + new Date(ms).getUTCMinutes() / 60;
 
-await test("fifteen emails over twelve days, simulated clock, Lagos quiet hours", async () => {
+await test("fifteen emails over about twenty-four days, simulated clock, Lagos quiet hours", async () => {
   const h = harness({ verify: () => ok("failed"), env: { PAYMENT_RECOVERY_WINDOW_START_MINUTES: "510", PAYMENT_RECOVERY_WINDOW_END_MINUTES: "1200" } });
   await h.start("ref_seven");
   const t0 = h.now();
   const sentAt = [];
-  for (let i = 0; i < 21 * 24 * 12; i++) {
+  for (let i = 0; i < 36 * 24 * 12; i++) {
     const before = h.calls.emails.length;
     await h.cycle();
     if (h.calls.emails.length > before) sentAt.push(h.now());
@@ -569,59 +569,53 @@ await test("fifteen emails over twelve days, simulated clock, Lagos quiet hours"
   const subjects = h.calls.emails.map((e) => e.subject);
   assert.equal(new Set(subjects).size, 15, "fifteen distinct subjects");
   assert.deepEqual(subjects, [
-    "Your AI Ads Automation Masterclass payment is not complete",
-    "Try a different payment method",
-    "Here is what is waiting for you inside AI Ads Automation Masterclass",
-    "Stop paying for bad ad results",
-    "You do not need to be technical for this",
-    "Chidera spent less than $2 and sold a $142 course",
-    "Full refund if it does not work. No questions.",
-    "What your life looks like when ads run themselves",
-    "Bimpe made over $645 in two days",
-    "What is stopping you?",
-    "You are still doing manually what AI can do automatically",
-    "This price closes tonight at midnight",
-    "Midnight is hours away",
-    "Last hours at ₦14,999",
-    "Last reminder — price changes tonight",
+    "You were one step away",
+    "Did your payment go through?",
+    "2,620 naira ad. 220,000 naira sale.",
+    "\"But will this work for MY business?\"",
+    "Stop paying people who do not deliver",
+    "The fear nobody talks about",
+    "What waiting is really costing you",
+    "Over 74 million naira in 30 days",
+    "I am giving you over 295,000 naira in bonuses",
+    "Become the person people ask, \"Who runs your ads?\"",
+    "If it does not work, you do not pay",
+    "Your last questions, answered",
+    "520,000 naira of value for 14,999",
+    "I do not want you to look back and wonder",
+    "Should I close your file?",
   ]);
   assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 15, "fifteen distinct bodies");
   const keys = h.calls.emails.map((e) => e.idempotencyKey);
   assert.equal(new Set(keys).size, 15, "unique idempotency key per message");
-  const offsetsH = [0, 3, 12, 24, 48, 72, 96, 120, 144, 168, 192, 216, 240, 264, 288];
+  const offsetsH = [0, 24, 48, 72, 96, 144, 192, 240, 288, 336, 384, 432, 480, 528, 576];
   const first = sentAt[0];
-  assert.ok(first - t0 >= 10 * MIN && first - t0 < 25 * MIN, "first email about 10 minutes after verified failure");
+  assert.ok(first - t0 >= 60 * MIN && first - t0 < 75 * MIN, "first email about one hour after verified failure");
   sentAt.forEach((at, i) => {
     assert.ok(at - first >= offsetsH[i] * HOUR - 5 * MIN, `email ${i + 1} not earlier than its offset`);
     const hr = lagosHour(at);
     assert.ok(hr >= 8.5 && hr < 20, `email ${i + 1} inside the Lagos window (${hr})`);
     if (i) assert.ok(at - sentAt[i - 1] >= 2 * HOUR, "minimum spacing");
   });
-  assert.match(h.calls.emails[0].html, /COMPLETE MY PAYMENT/);
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
-  // Every email carries the direct-transfer (OPay) section in the shell.
+  // Every email is the plain approved letter: checkout link, Bamidele
+  // sign-off, WhatsApp footer line and opt-out — and none of the old shell.
   for (const [i, e] of h.calls.emails.entries()) {
-    assert.match(e.html, /OR PAY DIRECTLY TO OUR ACCOUNT/, `email ${i + 1} has the OPay section`);
-    assert.match(e.html, /Bank: OPay/, `email ${i + 1} names OPay`);
-    assert.match(e.html, /Account Number: 9067285890/, `email ${i + 1} has the account number`);
-    assert.match(e.html, /Account Name: Bamidele Oyelami/, `email ${i + 1} has the account name`);
-    assert.match(e.html, /SEND PAYMENT PROOF ON WHATSAPP/, `email ${i + 1} has the proof button`);
-    assert.ok(
-      e.html.indexOf("PAY ONLINE") < e.html.indexOf("OR PAY DIRECTLY TO OUR ACCOUNT") &&
-        e.html.indexOf("OR PAY DIRECTLY TO OUR ACCOUNT") < e.html.indexOf("NEED HELP? CONTACT US ON WHATSAPP"),
-      `email ${i + 1} has the OPay section between Paystack and WhatsApp help`,
-    );
+    assert.match(e.html, /\/api\/payment-recovery\/retry\?t=[0-9a-f]{48}/, `email ${i + 1} carries the tokenised checkout link`);
+    assert.match(e.html, /complete your payment here/, `email ${i + 1} has the checkout anchor text`);
+    assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
+    assert.match(e.html, /Stop payment reminders for this order/, `email ${i + 1} has the opt-out line`);
+    assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY TO OUR ACCOUNT|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team|images\/recovery/, `email ${i + 1} has no old shell blocks or result images`);
   }
-  // Result images: step 3 shows all four students, step 9 shows Bimpe only,
-  // step 6 (Chidera, text-only) shows none.
-  const IMG = "https://www.digitalskillx.com/images/recovery";
-  for (const f of ["bimpe-result.jpg", "emkay-result.jpg", "divine-result.jpg", "fiance-result.jpg"]) {
-    assert.match(h.calls.emails[2].html, new RegExp(`${IMG}/${f}`), `step 3 includes ${f}`);
-  }
-  assert.match(h.calls.emails[8].html, new RegExp(`${IMG}/bimpe-result\\.jpg`), "step 9 includes Bimpe's image");
-  assert.doesNotMatch(h.calls.emails[8].html, /emkay-result|divine-result|fiance-result/, "step 9 includes only Bimpe's image");
-  assert.doesNotMatch(h.calls.emails[5].html, /images\/recovery/, "step 6 (Chidera) has no image");
-  assert.match(h.calls.emails[14].html, /last automated message/);
+  assert.match(h.calls.emails[0].html, /Hey Ada,/);
+  assert.match(h.calls.emails[0].html, /Your AI ad agent is ready\. Let me help you finish\./, "email 1 preheader");
+  assert.match(h.calls.emails[2].html, /Chidera reported running an ad that cost 2,620 naira/, "email 3 keeps Chidera's story exactly");
+  assert.match(h.calls.emails[2].html, /P\.S\. Use bank transfer so nothing stops you this time/, "email 3 keeps its P.S.");
+  assert.match(h.calls.emails[2].html, /Chidera&#39;s result is Chidera&#39;s/, "email 3 disclaimer after the sign-off");
+  assert.match(h.calls.emails[4].html, /1,026,014\.50 available to withdraw/, "email 5 keeps Bimpe's number exactly");
+  assert.match(h.calls.emails[7].html, /74,103,100 naira in revenue/, "email 8 keeps the dashboard number exactly");
+  assert.match(h.calls.emails[14].html, /This is the last email I will send you about the masterclass/);
+  assert.match(h.calls.emails[14].html, /See you inside, I hope,<br\/>Bamidele/, "email 15 has its own sign-off");
   assert.equal(h.group().payment_status, "expired");
   assert.equal(h.group().is_open, false);
 });
@@ -652,7 +646,7 @@ await test("in-flight groups from the seven-email sequence transition without re
   const continued = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
   assert.deepEqual(continued, [...sentSteps, "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h", "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h", "reminder_264h", "final_288h"]);
   assert.equal(h.calls.emails.length, before + 10, "ten more emails, none repeated");
-  assert.equal(h.calls.emails[before].subject, "Chidera spent less than $2 and sold a $142 course", "resumes at the new step 6");
+  assert.equal(h.calls.emails[before].subject, "The fear nobody talks about", "resumes at the new step 6");
 
   // Scenario B: a group that already received the old final email
   // (last_email_step final_120h) never restarts the sequence.
@@ -678,7 +672,7 @@ await test("after downtime overdue emails are spaced, never sent together", asyn
   await h.start("ref_down");
   h.advance(10 * MIN);
   await h.cycle();
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1);
   h.advance(6 * 24 * HOUR); // app was down for six days
@@ -693,13 +687,13 @@ await test("payment, opt-out and bounce stop the sequence mid-way", async () => 
   await h.start("ref_mid");
   h.advance(10 * MIN);
   await h.cycle();
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle();
-  h.advance(4 * HOUR);
+  h.advance(25 * HOUR);
   await h.cycle();
   assert.equal(h.calls.emails.length, 2);
   h.paid.add(`ada@example.com:${COURSE}`);
-  h.advance(13 * HOUR);
+  h.advance(25 * HOUR);
   await h.cycle();
   assert.equal(h.calls.emails.length, 2, "no email after payment");
   assert.equal(h.group().is_open, false);
@@ -721,7 +715,7 @@ await test("opt-out stops reminders; already-paid elsewhere closes the order wit
   h2.advance(10 * MIN);
   await h2.cycle();
   h2.paid.add(`ada@example.com:${COURSE}`);
-  h2.advance(20 * MIN);
+  h2.advance(61 * MIN);
   await h2.cycle();
   assert.equal(h2.calls.emails.length, 0);
   assert.equal(h2.group().is_open, false);
@@ -730,8 +724,8 @@ await test("opt-out stops reminders; already-paid elsewhere closes the order wit
 await test("feature switch, config defaults and naira formatting", async () => {
   const cfg = readRecoveryConfig({});
   assert.equal(cfg.enabled, false, "off by default");
-  assert.equal(cfg.failedDelayMs, 10 * MIN);
-  assert.equal(cfg.abandonedDelayMs, 30 * MIN);
+  assert.equal(cfg.failedDelayMs, 60 * MIN);
+  assert.equal(cfg.abandonedDelayMs, 60 * MIN);
   assert.equal(readRecoveryConfig({ PAYMENT_RECOVERY_ENABLED: "true" }).enabled, true);
   assert.equal(formatNaira(PRICE), "₦14,999");
   assert.match(src("app/api/cron/payment-recovery/route.ts"), /deps\.config\.enabled/);
@@ -766,16 +760,16 @@ await test("Payment Page failures and abandons are pulled into recovery, other a
   assert.ok(s.skipped >= 2);
   h.advance(10 * MIN);
   await h.cycle();
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1, "pulled failed Payment Page attempt gets the first recovery email");
   assert.equal(h.calls.emails[0].to, "page.buyer@example.com");
 });
 
-await test("abandoned Payment Page rows retain their original timestamp and are eligible after 30 minutes", async () => {
+await test("abandoned Payment Page rows retain their original timestamp and are eligible after 60 minutes", async () => {
   const { registerPulledRows } = await import(ts("lib/payment-recovery/page-pull-core.ts"));
   const h = harness({ verify: () => ok("abandoned") });
-  const createdAt = new Date(h.now() - 45 * MIN).toISOString();
+  const createdAt = new Date(h.now() - 75 * MIN).toISOString();
   const result = await registerPulledRows(h.db, h.deps, [{
     reference: "T_ABANDONED_PAGE",
     status: "abandoned",
@@ -789,7 +783,7 @@ await test("abandoned Payment Page rows retain their original timestamp and are 
   assert.equal(result.registered, 1);
   assert.equal(h.db.t("payment_recovery_attempts")[0].created_at, createdAt);
   await h.cycle();
-  assert.equal(h.calls.emails.length, 1, "verified abandoned Payment Page attempt over 30 minutes old is recovered in this cycle");
+  assert.equal(h.calls.emails.length, 1, "verified abandoned Payment Page attempt over 60 minutes old is recovered in this cycle");
   assert.equal(h.calls.emails[0].to, "abandoned.page@example.com");
 });
 
@@ -846,7 +840,11 @@ await test("bank transfer is enabled with the owner's confirmed OPay account", a
   assert.match(config, /bankName: "OPay"/);
   assert.match(config, /bankAccountNumber: "9067285890"/);
   assert.match(config, /bankAccountName: "Bamidele Oyelami"/);
-  assert.match(template, /RECOVERY_BUSINESS\.bankAccountNumber/, "the email section renders the configured account");
+  // The approved letters no longer print the account in a shell section:
+  // bank transfer is pushed in the letter copy itself, and the template
+  // only builds the WhatsApp footer link from the configured business.
+  assert.match(template, /whatsappLink\(/, "the email footer renders the configured WhatsApp link");
+  assert.doesNotMatch(template, /OR PAY DIRECTLY TO OUR ACCOUNT/, "no OPay shell section in the approved letters");
   assert.doesNotMatch(template, /RECOVERY_BUSINESS\.accountName/);
   assert.doesNotMatch(template, /0125912341/);
   assert.match(detail, /RECOVERY_BUSINESS\.bankTransferEnabled/);
@@ -865,7 +863,7 @@ await test("native bundle and certificate checkout routes capture recovery conte
 
 await test("regression B1: abandoned payment cannot become paid — already-owned close keeps Paystack's status", async () => {
   const h = harness({ verify: () => ok("abandoned") });
-  // Payment Page attempt imported already aged past the 30-minute abandon
+  // Payment Page attempt imported already aged past the 60-minute abandon
   // window, exactly like production group DSX-REC-E4A58D: it becomes due in
   // the same cycle that creates it.
   const created = await engine.registerCheckoutAttempt(h.db, h.deps, {
@@ -879,7 +877,7 @@ await test("regression B1: abandoned payment cannot become paid — already-owne
     amountKobo: PRICE,
     source: "payment_page",
     verifyImmediately: true,
-    attemptCreatedAt: new Date(h.now() - 45 * MIN).toISOString(),
+    attemptCreatedAt: new Date(h.now() - 75 * MIN).toISOString(),
   });
   assert.equal(created.ok, true);
   h.paid.add(`owner@example.com:${COURSE}`); // she bought this course before
@@ -932,7 +930,7 @@ await test("regression B3: previous purchases and enrollments cannot falsely mar
   await h.start("ref_owned_enrol");
   h.advance(10 * MIN);
   await h.cycle(); // Paystack verifies this attempt as failed
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   const r = await h.cycle(); // due: closes already-owned instead of emailing
   const g = h.group();
   assert.equal(g.payment_status, "failed", "the group's own verified failure stands");
@@ -1031,7 +1029,7 @@ await test("go-live C1: duplicate import creates one group — re-import of a kn
   h.paid.add(`ada@example.com:${COURSE}`);
   h.advance(10 * MIN);
   await h.cycle(); // attempt verifies failed, recovery scheduled
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle(); // due pass closes already-owned
   assert.equal(h.group().is_open, false);
   const reimport = await h.start("ref_c1");
@@ -1095,7 +1093,7 @@ await test("go-live C3: duplicate open groups cannot both send — surplus close
   assert.ok(dupEvent, "auditable closed_duplicate event written");
   assert.equal(dupEvent.detail.duplicate_of, keeper.id);
   assert.ok(!h.db.t("payment_recovery_events").some((e) => e.group_id === zombie.id && (e.kind === "paid" || e.kind === "recovered")), "no paid event on the duplicate");
-  h.advance(11 * MIN);
+  h.advance(61 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1, "exactly one sequence sends — the keeper's");
   assert.equal(h.calls.emails[0].to, "ada@example.com");
@@ -1109,7 +1107,7 @@ await test("go-live C4: zombie group with no attempts closes as duplicate of the
     courseId: COURSE, productType: "course", productId: COURSE,
     productTitle: "AI Ads Automation Masterclass", amountKobo: PRICE,
     source: "payment_page", verifyImmediately: true,
-    attemptCreatedAt: new Date(h.now() - 45 * MIN).toISOString(),
+    attemptCreatedAt: new Date(h.now() - 75 * MIN).toISOString(),
   });
   assert.equal(created.ok, true);
   h.paid.add(`zombie@example.com:${COURSE}`);
@@ -1243,6 +1241,86 @@ await test("go-live C7: retry link never dead-ends when the catalog cannot resol
   // server.ts needs the live DB, so assert the branch exists alongside the
   // fulfilBankTransfer legacy handling).
   assert.match(src("lib/payment-recovery/server.ts"), /group\.product_type === "course" \|\| group\.product_type === "legacy"/);
+});
+
+await test("test addresses are excluded: no group, no email, in-flight test groups close auditable", async () => {
+  const h = harness({ verify: () => ok("failed") });
+  // Group creation refuses the excluded address outright.
+  const refused = await h.start("ref_admin_test", "admin@digitalskillx.com");
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "excluded_test_address");
+  assert.equal(h.db.t("payment_recovery_groups").length, 0, "no group for a test address");
+
+  // A test group created before the exclusion existed (inserted directly,
+  // the production shape) is closed by the scheduler without any email.
+  const seeded = await h.db.from("payment_recovery_groups").insert({
+    customer_email: "admin@digitalskillx.com", customer_name: "Admin Test", student_id: null,
+    course_id: COURSE, product_type: "course", product_id: COURSE,
+    product_context: {}, product_title: "AI Ads Automation Masterclass",
+    amount_kobo: PRICE, currency: "NGN", payment_status: "failed", recovery_status: "in_progress",
+    is_open: true, source: "payment_page", bank_reference: "DSX-REC-TEST01", retry_token: "f".repeat(48),
+    first_attempt_at: new Date(h.now()).toISOString(), failed_at: new Date(h.now()).toISOString(),
+    initial_sent_at: new Date(h.now()).toISOString(), last_email_step: "initial", emails_sent: 1,
+    next_message_at: new Date(h.now()).toISOString(),
+  }).select("*").maybeSingle();
+  assert.equal(seeded.error, null);
+  const r = await h.cycle();
+  assert.equal(r.messages.closedTestAddress, 1, "scheduler closes the in-flight test group");
+  const g = h.db.t("payment_recovery_groups")[0];
+  assert.equal(g.is_open, false);
+  assert.equal(g.recovery_status, "cancelled");
+  assert.equal(g.payment_status, "failed", "verified payment status untouched");
+  assert.equal(h.calls.emails.length, 0, "no email to the test address");
+  assert.ok(h.db.t("payment_recovery_events").some((e) => e.kind === "closed_test_address"), "auditable close event");
+
+  // Manual send to a test group is refused the same way.
+  const h2 = harness({ verify: () => ok("failed") });
+  await h2.db.from("payment_recovery_groups").insert({
+    customer_email: "Admin@DigitalSkillX.com", customer_name: "Admin Test", student_id: null,
+    course_id: COURSE, product_type: "course", product_id: COURSE,
+    product_context: {}, product_title: "AI Ads Automation Masterclass",
+    amount_kobo: PRICE, currency: "NGN", payment_status: "abandoned", recovery_status: "scheduled",
+    is_open: true, source: "checkout", bank_reference: "DSX-REC-TEST02", retry_token: "a".repeat(48),
+    first_attempt_at: new Date(h2.now()).toISOString(), abandoned_at: new Date(h2.now()).toISOString(),
+    next_message_at: new Date(h2.now()).toISOString(),
+  }).select("*").maybeSingle();
+  const manual = await engine.sendManualRecoveryEmail(h2.db, h2.deps, h2.db.t("payment_recovery_groups")[0].id, "admin_1");
+  assert.equal(manual.ok, false);
+  assert.equal(h2.calls.emails.length, 0, "manual send to a test address sends nothing");
+  assert.equal(h2.db.t("payment_recovery_groups")[0].is_open, false, "manual path closes the test group");
+});
+
+await test("admin test-send: Email 1 to the owner only, no group or message rows", async () => {
+  const h = harness({ verify: () => ok("failed") });
+  const r = await engine.sendRecoveryTestEmail(h.deps);
+  assert.equal(r.ok, true);
+  assert.equal(h.calls.emails.length, 1);
+  const e = h.calls.emails[0];
+  assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
+  assert.equal(e.subject, "You were one step away");
+  assert.match(e.html, /Hey Bamidele,/);
+  assert.match(e.html, /https:\/\/www\.digitalskillx\.com\/course\/4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb/, "retry link is the public Masterclass course page");
+  assert.match(e.html, /Questions\? Message me here/);
+  assert.ok(e.tags.some((t) => t.name === "step" && t.value === "test_initial"), "tagged as a test send");
+  assert.match(e.idempotencyKey, /^payment-recovery\/test-initial\/\d{4}-\d{2}-\d{2}$/);
+  assert.equal(h.db.t("payment_recovery_groups").length, 0, "no recovery group created");
+  assert.equal(h.db.t("payment_recovery_messages").length, 0, "no message row created");
+});
+
+await test("render smoke: manual renders Email 1, legacy finals render Email 15, previews returned", async () => {
+  const { renderRecoveryEmail } = await import(ts("lib/payment-recovery/templates.ts"));
+  const base = {
+    firstName: "Ada", productTitle: "AI Ads Automation Masterclass", amountKobo: PRICE,
+    bankReference: "DSX-REC-SMOKE", retryUrl: "https://www.digitalskillx.com/api/payment-recovery/retry?t=abc",
+    optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=abc", reason: "abandoned",
+  };
+  const manual = renderRecoveryEmail({ ...base, step: "manual" });
+  assert.equal(manual.subject, "You were one step away");
+  assert.equal(manual.preview, "Your AI ad agent is ready. Let me help you finish.");
+  const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });
+  assert.equal(legacy.subject, "Should I close your file?");
+  const noName = renderRecoveryEmail({ ...base, step: "initial", firstName: null });
+  assert.match(noName.html, /Hey there,/);
 });
 
 console.log(`\n${passed} payment recovery tests passed`);
