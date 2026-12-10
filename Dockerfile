@@ -31,6 +31,7 @@ COPY --from=build --chown=node:node /app/scripts/db-migrate.mjs ./scripts/db-mig
 COPY --from=build --chown=node:node /app/scripts/payment-recovery-correct-false-paid.mjs ./scripts/payment-recovery-correct-false-paid.mjs
 COPY --from=build --chown=node:node /app/scripts/announcement-resend-2026-11-29.mjs ./scripts/announcement-resend-2026-11-29.mjs
 COPY --from=build --chown=node:node /app/scripts/certificate-reconcile.mjs ./scripts/certificate-reconcile.mjs
+COPY --from=build --chown=node:node /app/scripts/remove-profit-kit-shell.mjs ./scripts/remove-profit-kit-shell.mjs
 COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/supabase/migrations ./supabase/migrations
 RUN mkdir -p /app/.data/storage && chown -R node:node /app/.data
