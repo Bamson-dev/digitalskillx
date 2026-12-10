@@ -7,7 +7,9 @@ import {
   extractBachsIdentity,
   mapBachsStatus,
   parseBachsAmountMinor,
+  parseBachsCheckoutCreateResponse,
 } from "@/lib/payments/bachs-core";
+import { secureLog } from "@/lib/secure-log";
 import type { VerifiedPayment } from "@/lib/payments/types";
 import type { VerifiedTransaction } from "@/lib/paystack";
 
@@ -43,6 +45,7 @@ const BACHS_TIMEOUT_MS = 15_000;
 export type BachsCheckoutSession = {
   checkout_id?: string;
   id?: string;
+  checkout_url?: string;
   url?: string;
   status?: string;
   payment_status?: string | null;
@@ -87,9 +90,18 @@ async function bachsFetch<T>(path: string, init?: RequestInit): Promise<T> {
       cache: "no-store",
     });
     const json = (await res.json().catch(() => null)) as
-      | (T & { error?: string; message?: string })
+      | (T & { error?: string; message?: string; code?: string })
       | null;
     if (!res.ok || !json) {
+      // Server-side visibility: status + Bachs error code/message only,
+      // never the secret or request body. The thrown message stays
+      // plain for the buyer.
+      secureLog("error", "bachs/api", "request_failed", {
+        path,
+        status: res.status,
+        code: typeof json?.code === "string" ? json.code : null,
+        detail: String(json?.message || json?.error || "").slice(0, 300) || null,
+      });
       throw new Error(
         (json && (json.message || json.error)) || `Bachs request failed (${res.status})`,
       );
@@ -131,11 +143,16 @@ export async function createBachsCheckoutSession(params: {
       cancel_url: params.cancelUrl,
     }),
   });
-  const id = session.checkout_id ?? session.id;
-  if (!id || !session.url) {
+  // Documented response field is `checkout_url` (not `url`).
+  const parsed = parseBachsCheckoutCreateResponse(session);
+  if (!parsed) {
+    secureLog("error", "bachs/api", "checkout_create_missing_url", {
+      reference: params.reference,
+      responseKeys: Object.keys(session as Record<string, unknown>).slice(0, 20),
+    });
     throw new Error("Bachs did not return a checkout URL.");
   }
-  return { id, url: session.url };
+  return parsed;
 }
 
 export async function getBachsCheckoutSession(

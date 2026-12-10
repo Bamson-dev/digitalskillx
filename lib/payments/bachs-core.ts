@@ -129,6 +129,30 @@ export function bachsUsdPaymentMethodTypes(
   return [...BACHS_USD_PAYMENT_METHOD_TYPES];
 }
 
+/**
+ * Parse the POST /v1/checkout-sessions response. The documented hosted
+ * checkout URL field is `checkout_url` (docs.bachs.io create-checkout-
+ * session, re-verified 2026-12-10 after the live failure where the
+ * client read `url` and threw "did not return a checkout URL" on a
+ * successfully created session). `url`/`id` are accepted defensively
+ * for shape drift, but `checkout_url`/`checkout_id` win. Returns null
+ * when either half is missing or not a non-empty string.
+ */
+export function parseBachsCheckoutCreateResponse(
+  json: unknown,
+): { id: string; url: string } | null {
+  if (!json || typeof json !== "object") return null;
+  const o = json as Record<string, unknown>;
+  const id = [o.checkout_id, o.id].find(
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
+  );
+  const url = [o.checkout_url, o.url].find(
+    (v): v is string => typeof v === "string" && /^https?:\/\//.test(v.trim()),
+  );
+  if (!id || !url) return null;
+  return { id: id.trim(), url: url.trim() };
+}
+
 export type GatewayRoute =
   | { ok: true; provider: "paystack"; currency: "NGN" }
   | { ok: true; provider: "bachs"; currency: "USD"; amountMinor: number }
