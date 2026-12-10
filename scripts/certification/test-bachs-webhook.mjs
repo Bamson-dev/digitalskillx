@@ -1248,9 +1248,15 @@ await test("E2E sim: gate ON sends USD letter with Bachs link, no OPay/WP page",
   await recoveryEngine.processDueMessages(sim.db, sim.deps);
   assert.equal(sim.calls.emails.length, 1);
   const html = sim.calls.emails[0].html;
-  assert.match(html, /checkout\.bachs\.io\/pay\/pl_8aba9ed575a9/);
+  // CTA is the international dollar-only recovery landing page, tagged
+  // with the abandoned bundle product and price — never direct Bachs
+  // checkout, never the Nigerian recovery page.
+  assert.match(
+    html,
+    /aimoneycode\.com\.ng\/complete-your-payment-global\/\?product=ai_ads_masterclass_profit_kit&amp;price=24\.98|aimoneycode\.com\.ng\/complete-your-payment-global\/\?product=ai_ads_masterclass_profit_kit&price=24\.98/,
+  );
   assert.match(html, /\$24\.98/);
-  assert.doesNotMatch(html, /OPay|9067285890|complete-your-payment/);
+  assert.doesNotMatch(html, /OPay|9067285890|checkout\.bachs\.io|complete-your-payment\//);
   assert.equal(formatUsd(1999), "$19.99");
   const draft = renderUsdRecoveryEmail({
     step: "final_288h", firstName: "Yaw", productTitle: BUNDLE.title,
@@ -1281,7 +1287,9 @@ await test("USD recovery copy owner-approved and gate defaults OFF", async () =>
 
 /* -------- Final phase: copy, suppression, unsubscribe, cap, alerts -------- */
 
-const { RECOVERY_SEQUENCE } = await import(join(root, "lib/payment-recovery/config.ts"));
+const { RECOVERY_SEQUENCE, usdRecoveryPaymentUrl, USD_RECOVERY_PAYMENT_PAGE_URL } = await import(
+  join(root, "lib/payment-recovery/config.ts")
+);
 const { sendBachsAlert, renderBachsAlert, maskEmail, BACHS_ALERT_RECIPIENT } = await import(
   join(root, "lib/payments/bachs-alerts.ts")
 );
@@ -1292,13 +1300,25 @@ await test("USD copy: all 15 letters, all products, zero banned matches", async 
     for (const { step } of RECOVERY_SEQUENCE) {
       const email = renderUsdRecoveryEmail({
         step, firstName: "Ama", productTitle: product.title,
-        amountMinor: product.expectedAmountMinor, paymentUrl: product.paymentLinkUrl,
+        amountMinor: product.expectedAmountMinor,
+        paymentUrl: usdRecoveryPaymentUrl(product.key, product.expectedAmountMinor),
         optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=tok1234567890abcdef",
       });
       const all = `${email.subject} ${email.preview} ${email.html.replace(/<[^>]+>/g, " ")}`;
       assert.doesNotMatch(all, banned, `${product.key}/${step} banned copy`);
       assert.doesNotMatch(all, /\btransfer\b/i, `${product.key}/${step} transfer wording`);
-      assert.match(email.html, new RegExp(product.paymentLinkId), `${product.key}/${step} CTA link`);
+      // CTA: international recovery landing page + product/price params.
+      const price = (product.expectedAmountMinor / 100).toFixed(2);
+      assert.ok(
+        email.html.includes(
+          `${USD_RECOVERY_PAYMENT_PAGE_URL}?product=${product.key}&amp;price=${price}`,
+        ) ||
+          email.html.includes(
+            `${USD_RECOVERY_PAYMENT_PAGE_URL}?product=${product.key}&price=${price}`,
+          ),
+        `${product.key}/${step} CTA landing page`,
+      );
+      assert.doesNotMatch(email.html, /checkout\.bachs\.io|complete-your-payment\//, `${product.key}/${step} no direct checkout/Nigerian page`);
       assert.match(email.html, /opt-out\?t=/, `${product.key}/${step} unsubscribe link`);
     }
   }
@@ -1391,7 +1411,11 @@ await test("USD test-send: owner address only, step validated, real link", async
   assert.equal(ok.ok, true);
   assert.equal(sim.calls.emails.length, 1);
   assert.equal(sim.calls.emails[0].to, "bamzonline1@gmail.com");
-  assert.match(sim.calls.emails[0].html, /pl_bf594131feb6/);
+  assert.match(
+    sim.calls.emails[0].html,
+    /complete-your-payment-global\/\?product=ai_ads_masterclass(&amp;|&)price=19\.99/,
+  );
+  assert.doesNotMatch(sim.calls.emails[0].html, /checkout\.bachs\.io/);
   assert.match(sim.calls.emails[0].html, /\$19\.99/);
   assert.match(sim.calls.emails[0].html, /opt-out\?t=/);
   const bad = await recoveryEngine.sendUsdRecoveryTestEmail(sim.db, sim.deps, "nope");
