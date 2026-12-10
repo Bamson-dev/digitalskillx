@@ -211,7 +211,7 @@ export function renderUsdRecoveryEmail(input: {
       if (part.trim()) out.push(`<p ${P}>${esc(part.trim())}</p>`);
       if (i < parts.length - 1) {
         out.push(
-          `<p ${P}>Finish your payment here: <a href="${esc(input.paymentUrl)}" ${LINK}>complete your payment here</a>. You can pay by card or Mobile Money.</p>`,
+          `<p ${P}>When you're ready, you can <a href="${esc(input.paymentUrl)}" ${LINK}>complete your payment here</a>. Card and Mobile Money both work.</p>`,
         );
       }
     });
