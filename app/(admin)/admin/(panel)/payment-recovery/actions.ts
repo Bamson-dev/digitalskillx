@@ -13,10 +13,13 @@ import {
   rejectBankTransfer,
   sendManualRecoveryEmail,
   sendRecoveryTestEmail,
+  sendUsdRecoveryTestEmail,
   verifyGroupNow,
 } from "@/lib/payment-recovery/engine";
 import { historicalCandidates } from "@/lib/payment-recovery/admin-data";
-import { RECOVERY_BUSINESS, RECOVERY_TEST_RECIPIENT } from "@/lib/payment-recovery/config";
+import { RECOVERY_BUSINESS, RECOVERY_TEST_RECIPIENT, USD_RECOVERY_TEST_RECIPIENT } from "@/lib/payment-recovery/config";
+import { sendBachsCourseAccessEmail } from "@/lib/system-email-triggers";
+import { siteUrl } from "@/lib/org";
 
 function idFrom(formData: FormData) {
   const id = String(formData.get("group_id") ?? "");
@@ -69,6 +72,61 @@ export async function sendTestRecoveryEmailAction(formData: FormData) {
       r.ok
         ? `Test Email 1 sent to ${RECOVERY_TEST_RECIPIENT}. Check Resend to confirm delivery.`
         : r.error ?? "Test email was not sent.",
+    )}`,
+  );
+}
+
+/**
+ * USD (Bachs) test sends: one recovery letter (step from the form,
+ * default Email 1) and/or the Bachs access-email sample, hard-wired to
+ * USD_RECOVERY_TEST_RECIPIENT (bamzonline1@gmail.com). Pre-activation
+ * proof for the international funnel; creates no customer record.
+ */
+export async function sendUsdTestEmailAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const step = String(formData.get("step") ?? "initial");
+  const { db, deps } = await buildRecoveryDeps();
+  const r = await sendUsdRecoveryTestEmail(db, deps, step);
+  await logAudit({
+    action: "payment_recovery_usd_test_email",
+    targetType: "payment_recovery",
+    metadata: { ok: r.ok, step, to: USD_RECOVERY_TEST_RECIPIENT, by: admin.id },
+  });
+  revalidatePath("/admin/payment-recovery");
+  redirect(
+    `/admin/payment-recovery?${r.ok ? "msg" : "err"}=${encodeURIComponent(
+      r.ok
+        ? `USD test (${step}) sent to ${USD_RECOVERY_TEST_RECIPIENT}. Check Resend to confirm delivery.`
+        : r.error ?? "USD test email was not sent.",
+    )}`,
+  );
+}
+
+export async function sendBachsAccessTestEmailAction(formData: FormData) {
+  const admin = await requireAdmin();
+  void formData;
+  const base = siteUrl();
+  const courseId = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
+  const r = await sendBachsCourseAccessEmail({
+    courseId,
+    email: USD_RECOVERY_TEST_RECIPIENT,
+    firstName: "Bamidele",
+    courseTitle: "AI Ads Automation Masterclass",
+    courseUrl: `${base}/courses/${courseId}`,
+    loginUrl: `${base}/login?next=${encodeURIComponent(`/courses/${courseId}`)}`,
+    isNewAccount: false,
+  });
+  await logAudit({
+    action: "bachs_access_test_email",
+    targetType: "payment_recovery",
+    metadata: { ok: r.sent, to: USD_RECOVERY_TEST_RECIPIENT, by: admin.id },
+  });
+  revalidatePath("/admin/payment-recovery");
+  redirect(
+    `/admin/payment-recovery?${r.sent ? "msg" : "err"}=${encodeURIComponent(
+      r.sent
+        ? `Bachs access-email sample sent to ${USD_RECOVERY_TEST_RECIPIENT}.`
+        : "Bachs access-email sample was not sent.",
     )}`,
   );
 }

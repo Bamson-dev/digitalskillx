@@ -14,6 +14,7 @@ import { registerBachsExpiredCheckout } from "@/lib/payment-recovery/bachs-expir
 import { buildRecoveryDeps } from "@/lib/payment-recovery/server";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import { secureLog } from "@/lib/secure-log";
+import { alertBachsOwner } from "@/lib/payments/bachs-alerts-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -95,6 +96,7 @@ export async function POST(request: NextRequest) {
           params,
         );
       },
+      alert: (input) => alertBachsOwner(input),
       log: (level, event, fields) => {
         secureLog(level, "webhooks/bachs", event, fields);
         if (level === "error") {

@@ -12,7 +12,12 @@ import {
   recoveryOverview,
   type RecoveryFilters,
 } from "@/lib/payment-recovery/admin-data";
-import { sendTestRecoveryEmailAction } from "./actions";
+import { RECOVERY_SEQUENCE } from "@/lib/payment-recovery/config";
+import {
+  sendBachsAccessTestEmailAction,
+  sendTestRecoveryEmailAction,
+  sendUsdTestEmailAction,
+} from "./actions";
 
 export const metadata: Metadata = { title: "Payment recovery" };
 export const dynamic = "force-dynamic";
@@ -85,11 +90,30 @@ export default async function PaymentRecoveryPage({ searchParams }: { searchPara
           <p className={`mt-2 text-sm font-semibold ${cfg.enabled ? "text-green-700" : "text-amber-700"}`}>
             Automatic recovery is {cfg.enabled ? "ON" : "OFF (capture only, no emails)"}. Set PAYMENT_RECOVERY_ENABLED to change.
           </p>
+          <p className="mt-1 text-sm text-muted">
+            USD (Bachs) recovery sending is {cfg.bachsSendingEnabled ? "ON" : "OFF (ingestion and suppression run, no USD emails)"}.
+            Window 08:30-20:00 Lagos, daily cap {cfg.bachsDailyCap}. Set BACHS_RECOVERY_SENDING_ENABLED to change.
+          </p>
         </div>
         <div className="flex gap-2">
           <form action={sendTestRecoveryEmailAction}>
             <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends Email 1 of the recovery sequence to bamzonline01@gmail.com only. Creates no customer record.">
               Send test Email 1 to Bamidele
+            </button>
+          </form>
+          <form action={sendUsdTestEmailAction} className="flex gap-1">
+            <select name="step" defaultValue="initial" className="h-10 rounded-lg border border-app px-2 text-sm" title="USD recovery letter to test">
+              {RECOVERY_SEQUENCE.map((s, i) => (
+                <option key={s.step} value={s.step}>USD Email {i + 1}</option>
+              ))}
+            </select>
+            <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends the selected USD recovery letter to bamzonline1@gmail.com only.">
+              Send USD test
+            </button>
+          </form>
+          <form action={sendBachsAccessTestEmailAction}>
+            <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends the Bachs course-access email sample to bamzonline1@gmail.com only.">
+              Send access-email sample
             </button>
           </form>
           <Link href="/admin/payment-recovery/historical" className="rounded-lg border border-app px-3 py-2 text-sm font-medium">

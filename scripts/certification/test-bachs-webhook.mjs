@@ -1047,7 +1047,7 @@ await test("E2E sim: missing email held; bad signature rejected; free checkout i
 
 /* ---------------- checkout.expired → USD recovery ---------------- */
 
-function recoverySim({ sessions = {}, enrolledEmails = new Set(), sendingEnabled = false } = {}) {
+function recoverySim({ sessions = {}, enrolledEmails = new Set(), sendingEnabled = false, dailyCap, bachsWindow } = {}) {
   const db = simDb();
   seedCourses(db);
   const calls = { emails: [], verifyBachs: [], verifyPaystack: [] };
@@ -1060,6 +1060,11 @@ function recoverySim({ sessions = {}, enrolledEmails = new Set(), sendingEnabled
         PAYMENT_RECOVERY_WINDOW_START_MINUTES: "0",
         PAYMENT_RECOVERY_WINDOW_END_MINUTES: "1440",
         ...(sendingEnabled ? { BACHS_RECOVERY_SENDING_ENABLED: "1" } : {}),
+        ...(dailyCap !== undefined ? { BACHS_RECOVERY_DAILY_CAP: String(dailyCap) } : {}),
+        ...(bachsWindow ? {
+          BACHS_RECOVERY_WINDOW_START_MINUTES: String(bachsWindow[0]),
+          BACHS_RECOVERY_WINDOW_END_MINUTES: String(bachsWindow[1]),
+        } : {}),
       }),
       enabled: true,
     },
@@ -1094,7 +1099,7 @@ function recoverySim({ sessions = {}, enrolledEmails = new Set(), sendingEnabled
     initializePaystack: async () => ({ authorizationUrl: "https://paystack.example" }),
     fulfilBankTransfer: async () => ({ ok: true }),
   };
-  return { db, deps, calls, clock };
+  return { db, deps, calls, clock, sessions };
 }
 
 function expiredEvent({ checkoutId, email, name }) {
@@ -1261,11 +1266,193 @@ await test("migration 0065: additive provider dimension, recovered_via bachs", a
   assert.doesNotMatch(sql, /drop table|delete from|truncate|update\s+public\.payment_recovery/i);
 });
 
-await test("USD recovery copy is marked DRAFT and gate defaults OFF", async () => {
+await test("USD recovery copy owner-approved and gate defaults OFF", async () => {
   const tpl = await read("lib/payment-recovery/templates-usd.ts");
-  assert.match(tpl, /DRAFT — PENDING OWNER COPY APPROVAL/);
+  assert.match(tpl, /Owner-approved 2026-12-10/);
   assert.equal(readRecoveryConfig({}).bachsSendingEnabled, false);
   assert.equal(readRecoveryConfig({ BACHS_RECOVERY_SENDING_ENABLED: "1" }).bachsSendingEnabled, true);
+  // Sending hours + daily cap defaults; Nigerian window untouched.
+  const cfg = readRecoveryConfig({});
+  assert.deepEqual(cfg.bachsSendWindow, { startMinutes: 510, endMinutes: 1200 });
+  assert.deepEqual(cfg.sendWindow, { startMinutes: 510, endMinutes: 1200 });
+  assert.equal(cfg.bachsDailyCap, 50);
+  assert.equal(readRecoveryConfig({ BACHS_RECOVERY_DAILY_CAP: "5" }).bachsDailyCap, 5);
+});
+
+/* -------- Final phase: copy, suppression, unsubscribe, cap, alerts -------- */
+
+const { RECOVERY_SEQUENCE } = await import(join(root, "lib/payment-recovery/config.ts"));
+const { sendBachsAlert, renderBachsAlert, maskEmail, BACHS_ALERT_RECIPIENT } = await import(
+  join(root, "lib/payments/bachs-alerts.ts")
+);
+
+await test("USD copy: all 15 letters, all products, zero banned matches", async () => {
+  const banned = /₦|\bNGN\b|naira|Paystack|OPay|9067285890|wahala|quick one|—|(^|\s)#\w|founder/i;
+  for (const product of BACHS_EXTERNAL_PRODUCTS) {
+    for (const { step } of RECOVERY_SEQUENCE) {
+      const email = renderUsdRecoveryEmail({
+        step, firstName: "Ama", productTitle: product.title,
+        amountMinor: product.expectedAmountMinor, paymentUrl: product.paymentLinkUrl,
+        optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=tok1234567890abcdef",
+      });
+      const all = `${email.subject} ${email.preview} ${email.html.replace(/<[^>]+>/g, " ")}`;
+      assert.doesNotMatch(all, banned, `${product.key}/${step} banned copy`);
+      assert.doesNotMatch(all, /\btransfer\b/i, `${product.key}/${step} transfer wording`);
+      assert.match(email.html, new RegExp(product.paymentLinkId), `${product.key}/${step} CTA link`);
+      assert.match(email.html, /opt-out\?t=/, `${product.key}/${step} unsubscribe link`);
+    }
+  }
+  // Correct dollar amounts per product.
+  const prices = { ai_ads_masterclass: "$19.99", ai_ads_masterclass_profit_kit: "$24.98", ai_ad_agency_program: "$29.99" };
+  for (const product of BACHS_EXTERNAL_PRODUCTS) {
+    const email = renderUsdRecoveryEmail({
+      step: "initial", firstName: "Ama", productTitle: product.title,
+      amountMinor: product.expectedAmountMinor, paymentUrl: product.paymentLinkUrl,
+      optOutUrl: "https://example.com/out",
+    });
+    assert.match(email.html, new RegExp(prices[product.key].replace("$", "\\$")));
+    assert.match(email.html, /don't|didn't|you're|it's/i, "contractions present");
+  }
+  // Source-level zero-match over the final copy file.
+  const tpl = await read("lib/payment-recovery/templates-usd.ts");
+  assert.doesNotMatch(tpl, /₦|\bNGN\b|naira|Paystack|OPay|9067285890|wahala|—/i);
+});
+
+async function registerExpired(sim, { checkoutId, product, email, name }) {
+  const sessions = { [checkoutId]: expiredSession({ checkoutId, product, email, name }) };
+  Object.assign(sim.sessions, sessions);
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db, recoveryDeps: sim.deps,
+      verifySession: async (id) => normalizeBachsSession(sessions[id]),
+      isEnrolled: async () => false, isCheckoutPaid: async () => false, log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(expiredEvent({ checkoutId, email, name }))), rawEvent: null },
+  );
+  assert.equal(result.reason, "registered");
+  await recoveryEngine.reconcileAttempts(sim.db, sim.deps);
+  const group = sim.db.t("payment_recovery_groups").find((g) => g.customer_email === email);
+  group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+  return group;
+}
+
+await test("USD recovery: unsubscribe stops the sequence", async () => {
+  const sim = recoverySim({ sendingEnabled: true });
+  const group = await registerExpired(sim, { checkoutId: "chk_sim_unsub", product: MASTERCLASS, email: "unsub@example.com", name: "Una" });
+  await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "Email 1 sent");
+  assert.match(sim.calls.emails[0].html, /opt-out\?t=/);
+  const out = await recoveryEngine.optOut(sim.db, sim.deps, group.retry_token);
+  assert.equal(out.ok, true);
+  assert.equal(group.recovery_status, "opted_out");
+  assert.equal(group.next_message_at, null);
+  assert.ok(sim.db.t("payment_recovery_suppressions").some((r) => r.email === "unsub@example.com" && r.reason === "opt_out"));
+  group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+  group.recovery_status = "in_progress";
+  await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "no further email after unsubscribe");
+});
+
+await test("USD recovery: cadence stops the moment someone pays", async () => {
+  const sim = recoverySim({ sendingEnabled: true });
+  const group = await registerExpired(sim, { checkoutId: "chk_sim_stoponpay", product: BUNDLE, email: "paid@example.com", name: "Paa" });
+  await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "Email 1 sent before payment");
+  // Buyer pays via the Bachs link mid-sequence: successful attempt lands.
+  const attempt = sim.db.t("payment_recovery_attempts")[0];
+  attempt.status = "successful";
+  group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+  const summary = await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "no email after payment");
+  assert.equal(summary.closedPaid, 1);
+  assert.equal(group.is_open, false);
+  assert.equal(group.payment_status, "successful");
+  assert.equal(group.recovered_via, "bachs");
+  assert.equal(group.next_message_at, null);
+});
+
+await test("USD recovery: daily cap postpones, Nigerian groups uncapped", async () => {
+  const sim = recoverySim({ sendingEnabled: true, dailyCap: 1 });
+  const g1 = await registerExpired(sim, { checkoutId: "chk_sim_cap1", product: MASTERCLASS, email: "cap1@example.com", name: "Cap" });
+  await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "first USD email within cap");
+  const g2 = await registerExpired(sim, { checkoutId: "chk_sim_cap2", product: AGENCY, email: "cap2@example.com", name: "Cap" });
+  const summary = await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1, "second USD email held by daily cap");
+  assert.equal(summary.capped, 1);
+  assert.ok(Date.parse(g2.next_message_at) > sim.clock.now, "postponed to next window");
+  assert.equal(g2.is_open, true);
+  void g1;
+});
+
+await test("USD test-send: owner address only, step validated, real link", async () => {
+  const sim = recoverySim({});
+  const ok = await recoveryEngine.sendUsdRecoveryTestEmail(sim.db, sim.deps, "initial");
+  assert.equal(ok.ok, true);
+  assert.equal(sim.calls.emails.length, 1);
+  assert.equal(sim.calls.emails[0].to, "bamzonline1@gmail.com");
+  assert.match(sim.calls.emails[0].html, /pl_bf594131feb6/);
+  assert.match(sim.calls.emails[0].html, /\$19\.99/);
+  assert.match(sim.calls.emails[0].html, /opt-out\?t=/);
+  const bad = await recoveryEngine.sendUsdRecoveryTestEmail(sim.db, sim.deps, "nope");
+  assert.equal(bad.ok, false);
+  assert.equal(sim.calls.emails.length, 1, "invalid step sends nothing");
+  const third = await recoveryEngine.sendUsdRecoveryTestEmail(sim.db, sim.deps, "help_12h");
+  assert.equal(third.ok, true);
+  assert.equal(sim.calls.emails[1].to, "bamzonline1@gmail.com");
+});
+
+await test("alerts: held, webhook failure, enrolment failure, rate limit, masking", async () => {
+  const sent = [];
+  let now = Date.parse("2026-12-10T12:00:00Z");
+  const deps = {
+    now: () => now,
+    siteUrl: "https://www.digitalskillx.com",
+    lastSentAt: new Map(),
+    sendEmail: async (p) => { sent.push(p); return { messageId: `a_${sent.length}` }; },
+  };
+  assert.equal(BACHS_ALERT_RECIPIENT, "bamzonline1@gmail.com");
+  assert.equal(maskEmail("ama.serwaa@example.com"), "am********@example.com");
+  const held = await sendBachsAlert(deps, { kind: "held", reason: "amount_mismatch", reference: "chk_1", customerEmail: "ama.serwaa@example.com" });
+  assert.equal(held.sent, true);
+  assert.equal(sent[0].to, "bamzonline1@gmail.com");
+  assert.doesNotMatch(sent[0].subject, /ama\.serwaa/, "no customer email in subject");
+  assert.match(sent[0].html, /am\*\*\*\*\*\*\*\*@example\.com/);
+  assert.match(sent[0].html, /chk_1/);
+  assert.match(sent[0].html, /admin\/purchase-emails/);
+  const dup = await sendBachsAlert(deps, { kind: "held", reason: "amount_mismatch", reference: "chk_1" });
+  assert.equal(dup.suppressed, true, "same held reference deduped within the hour");
+  const other = await sendBachsAlert(deps, { kind: "held", reason: "amount_mismatch", reference: "chk_2" });
+  assert.equal(other.sent, true, "distinct held buyer still alerts");
+  const wh1 = await sendBachsAlert(deps, { kind: "webhook_failure", reason: "invalid_signature" });
+  const wh2 = await sendBachsAlert(deps, { kind: "webhook_failure", reason: "invalid_signature" });
+  assert.equal(wh1.sent, true);
+  assert.equal(wh2.suppressed, true, "webhook failure capped at 1 per type per hour");
+  const enr = await sendBachsAlert(deps, { kind: "enrolment_failure", reason: "fulfilment_error", reference: "chk_3" });
+  assert.equal(enr.sent, true);
+  now += 61 * 60_000;
+  const wh3 = await sendBachsAlert(deps, { kind: "webhook_failure", reason: "invalid_signature" });
+  assert.equal(wh3.sent, true, "alert allowed again after the hour");
+  const rendered = renderBachsAlert({ kind: "held", reason: "missing_email", reference: "chk_9" }, "https://www.digitalskillx.com");
+  assert.doesNotMatch(rendered.html, /₦|Paystack|OPay|9067285890/);
+});
+
+await test("webhook handler alerts on bad signature and held payment", async () => {
+  const alerts = [];
+  const payload = completedEvent({ checkoutId: "chk_sim_alert_held", product: MASTERCLASS, email: "held@example.com", name: "Held" });
+  const sim = simHarness({ sessions: {} });
+  sim.webhookDeps.alert = async (input) => { alerts.push(input); };
+  const rawBody = JSON.stringify(payload);
+  const bad = await handleBachsWebhook(sim.webhookDeps, {
+    rawBody, signatureV2Header: signV2(rawBody, NOW, "whsec_wrong"), legacySignatureHeader: null,
+  });
+  assert.equal(bad.status, 401);
+  assert.deepEqual(alerts.map((a) => [a.kind, a.reason]), [["webhook_failure", "invalid_signature"]]);
+  const held = await sim.deliver(payload);
+  assert.equal(held.body.held, true);
+  assert.equal(alerts.length, 2);
+  assert.equal(alerts[1].kind, "held");
+  assert.equal(alerts[1].reference, "chk_sim_alert_held");
 });
 
 console.log(`\n${passed} Bachs certification checks passed`);

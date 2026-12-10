@@ -44,6 +44,9 @@ export function isExcludedRecoveryEmail(email: string | null | undefined) {
 /** The one allowed recipient of the admin "send test Email 1" action. */
 export const RECOVERY_TEST_RECIPIENT = "bamzonline01@gmail.com";
 
+/** The one allowed recipient of admin USD (Bachs) test sends. */
+export const USD_RECOVERY_TEST_RECIPIENT = "bamzonline1@gmail.com";
+
 /**
  * Customer email of the dedicated admin test recovery group. A Gmail
  * plus-alias of the owner's address that does NOT own the Masterclass,
@@ -84,12 +87,24 @@ export type RecoveryConfig = {
   /**
    * USD (Bachs) recovery SENDING gate. Default OFF: checkout.expired
    * ingestion, verification, suppression and scheduling run, but no USD
-   * recovery email sends until the owner approves the draft USD copy
-   * (lib/payment-recovery/templates-usd.ts) and sets
+   * recovery email sends until activation sets
    * BACHS_RECOVERY_SENDING_ENABLED=1. The Nigerian sequence is
    * unaffected by this flag.
    */
   bachsSendingEnabled: boolean;
+  /**
+   * USD (Bachs) sending window (Africa/Lagos minutes). Defaults to the
+   * same 08:30-20:00 window as the Nigerian sequence; override with
+   * BACHS_RECOVERY_WINDOW_START_MINUTES / _END_MINUTES without touching
+   * Nigerian settings.
+   */
+  bachsSendWindow: { startMinutes: number; endMinutes: number };
+  /**
+   * Max USD recovery emails sent per Africa/Lagos day. Default 50;
+   * override with BACHS_RECOVERY_DAILY_CAP. 0 pauses USD sending.
+   * Nigerian sending has no daily cap and is unaffected.
+   */
+  bachsDailyCap: number;
 };
 
 function num(env: Record<string, string | undefined>, key: string, fallback: number) {
@@ -179,6 +194,11 @@ export function readRecoveryConfig(
     verifyMaxAgeMs: 7 * 24 * HOUR,
     batchLimit: Math.min(Math.max(num(env, "PAYMENT_RECOVERY_BATCH_LIMIT", 40), 1), 200),
     bachsSendingEnabled: flag(env, "BACHS_RECOVERY_SENDING_ENABLED", false),
+    bachsSendWindow: {
+      startMinutes: num(env, "BACHS_RECOVERY_WINDOW_START_MINUTES", 8 * 60 + 30),
+      endMinutes: num(env, "BACHS_RECOVERY_WINDOW_END_MINUTES", 20 * 60),
+    },
+    bachsDailyCap: Math.min(num(env, "BACHS_RECOVERY_DAILY_CAP", 50), 1000),
   };
 }
 
