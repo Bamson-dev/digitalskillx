@@ -16,7 +16,11 @@
 
 export const BACHS_ALERT_RECIPIENT = "bamzonline1@gmail.com";
 
-export type BachsAlertKind = "held" | "webhook_failure" | "enrolment_failure";
+export type BachsAlertKind =
+  | "held"
+  | "webhook_failure"
+  | "enrolment_failure"
+  | "checkout_failure";
 
 export type BachsAlertInput = {
   kind: BachsAlertKind;
@@ -63,6 +67,7 @@ const TITLES: Record<BachsAlertKind, string> = {
   held: "International payment held for review",
   webhook_failure: "Bachs webhook failure",
   enrolment_failure: "Enrolment failed after verified payment",
+  checkout_failure: "Bachs checkout could not start",
 };
 
 export function renderBachsAlert(input: BachsAlertInput, siteUrl: string) {
@@ -92,7 +97,8 @@ ${rows.map(([k, v]) => `<p style="margin:0 0 8px;font-size:14px;line-height:1.6"
 }
 
 function rateLimitKey(input: BachsAlertInput): string {
-  if (input.kind === "webhook_failure") return `webhook_failure:${input.reason}`;
+  if (input.kind === "webhook_failure" || input.kind === "checkout_failure")
+    return `${input.kind}:${input.reason}`;
   return `${input.kind}:${input.reference ?? "unknown"}:${input.reason}`;
 }
 

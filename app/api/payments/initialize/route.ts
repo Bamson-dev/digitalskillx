@@ -29,6 +29,7 @@ import {
   type GatewayRoute,
 } from "@/lib/payments/bachs-core";
 import { createBachsCheckoutSession } from "@/lib/payments/bachs";
+import { alertBachsOwner } from "@/lib/payments/bachs-alerts-server";
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
@@ -498,6 +499,17 @@ export async function POST(request: NextRequest) {
         .update({ status: "failed" })
         .eq("reference", reference)
         .eq("status", "pending");
+      if (activeProvider === "bachs") {
+        // Rate-limited owner alert (1/hour per reason): a broken USD
+        // checkout must never fail silently again.
+        await alertBachsOwner({
+          kind: "checkout_failure",
+          reason: "checkout_create_failed",
+          reference,
+          customerEmail: checkoutEmail,
+          detail: err instanceof Error ? err.message : String(err),
+        }).catch(() => {});
+      }
       throw err;
     }
 

@@ -51,8 +51,10 @@ const {
   bachsUsdPaymentMethodTypes,
   parseBachsAmountMinor,
   classifyBachsExternalAmount,
+  parseBachsCheckoutCreateResponse,
   BACHS_SIGNATURE_TOLERANCE_SECONDS,
 } = await import(join(root, "lib/payments/bachs-core.ts"));
+
 
 const SECRET = "whsec_test_bachs_secret";
 const NOW = 1_767_000_000;
@@ -1628,6 +1630,80 @@ await test("real expired shape (c): already-enrolled buyer suppressed, no group,
   assert.equal(result.reason, "already_enrolled");
   assert.equal(sim.db.t("payment_recovery_groups").length, 0);
   assert.equal(sim.calls.emails.length, 0);
+});
+
+await test("native checkout create response: documented checkout_url parsed (live bug 2026-12-10)", () => {
+  const parsed = parseBachsCheckoutCreateResponse({
+    checkout_id: "chk_1M2N3o4P5q6R7s8T",
+    checkout_url: "https://checkout.bachs.io/c/Tb5rHn8YkQ2vXpL",
+    status: "open",
+    reference: "bachs_deadbeef",
+  });
+  assert.deepEqual(parsed, {
+    id: "chk_1M2N3o4P5q6R7s8T",
+    url: "https://checkout.bachs.io/c/Tb5rHn8YkQ2vXpL",
+  });
+});
+
+await test("native checkout create response: legacy url/id accepted, checkout_url wins", () => {
+  assert.deepEqual(
+    parseBachsCheckoutCreateResponse({ id: "chk_a", url: "https://checkout.bachs.io/c/a" }),
+    { id: "chk_a", url: "https://checkout.bachs.io/c/a" },
+  );
+  assert.equal(
+    parseBachsCheckoutCreateResponse({
+      checkout_id: "chk_b",
+      checkout_url: "https://checkout.bachs.io/c/b",
+      url: "https://example.com/wrong",
+    }).url,
+    "https://checkout.bachs.io/c/b",
+  );
+});
+
+await test("native checkout create response: missing/invalid halves rejected", () => {
+  assert.equal(parseBachsCheckoutCreateResponse(null), null);
+  assert.equal(parseBachsCheckoutCreateResponse({ checkout_id: "chk_x" }), null);
+  assert.equal(
+    parseBachsCheckoutCreateResponse({ checkout_url: "https://checkout.bachs.io/c/x" }),
+    null,
+  );
+  assert.equal(
+    parseBachsCheckoutCreateResponse({ checkout_id: "chk_x", checkout_url: "not-a-url" }),
+    null,
+  );
+  assert.equal(
+    parseBachsCheckoutCreateResponse({ checkout_id: "  ", checkout_url: "https://x.co" }),
+    null,
+  );
+});
+
+await test("checkout_failure alert: renders, masks email, rate-limits per reason", async () => {
+  const sent = [];
+  const deps = {
+    now: () => 1_767_000_000_000,
+    siteUrl: "https://www.digitalskillx.com",
+    lastSentAt: new Map(),
+    sendEmail: async (p) => {
+      sent.push(p);
+      return { messageId: "msg_1" };
+    },
+  };
+  const input = {
+    kind: "checkout_failure",
+    reason: "checkout_create_failed",
+    reference: "bachs_deadbeef",
+    customerEmail: "buyer@example.com",
+    detail: "Bachs did not return a checkout URL.",
+  };
+  const { subject, html } = renderBachsAlert(input, deps.siteUrl);
+  assert.match(subject, /Bachs checkout could not start/);
+  assert.ok(!subject.includes("buyer@example.com"));
+  assert.ok(html.includes("bu***@example.com"));
+  assert.equal((await sendBachsAlert(deps, input)).sent, true);
+  const second = await sendBachsAlert(deps, { ...input, reference: "bachs_other" });
+  assert.equal(second.suppressed, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "bamzonline1@gmail.com");
 });
 
 console.log(`\n${passed} Bachs certification checks passed`);
