@@ -205,6 +205,7 @@ async function sendCourseAccessEmail(
     }
   }
   const tpl = paystackCourseAccessReadyEmail({
+    international: type === "bachs_course_access",
     earlyAccess,
     firstName: studentFirstName(params.firstName),
     courseTitle: params.courseTitle,

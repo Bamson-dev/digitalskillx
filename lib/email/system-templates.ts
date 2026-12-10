@@ -32,11 +32,12 @@ export function paymentReceiptEmail(p: PaymentReceiptEmailParams) {
       <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;"><strong>Date:</strong> ${escapeHtml(formatEmailDate(p.paidAt))}</p>
     </div>`;
 
+  const separator = p.currency === "USD" ? ": " : " — ";
   return {
-    subject: `Payment receipt — ${p.courseTitle}`,
+    subject: `Payment receipt${separator}${p.courseTitle}`,
     html: emailLayout({
       brandColor: p.brandColor,
-      title: `Payment receipt — ${p.courseTitle}`,
+      title: `Payment receipt${separator}${p.courseTitle}`,
       bodyHtml,
       cta: { label: "Start your course", url: p.courseUrl },
       supportEmail: p.supportEmail,
@@ -270,6 +271,8 @@ export type PaystackCourseAccessEmailParams = {
   password?: string;
   /** Presale or early access: lessons are not all available yet. Changes the wording only. */
   earlyAccess?: boolean;
+  /** Bachs international buyer: copy-rule wording (contractions, no em dashes). */
+  international?: boolean;
 };
 
 export function paystackCourseAccessReadyEmail(p: PaystackCourseAccessEmailParams) {
@@ -303,7 +306,11 @@ export function paystackCourseAccessReadyEmail(p: PaystackCourseAccessEmailParam
       <p style="margin:0 0 8px;font-size:14px;font-weight:700;color:#92400e;">This course is in early access</p>
       <p style="margin:0;font-size:14px;line-height:1.7;color:#475569;">Lessons are released in stages, so some lessons cannot be opened yet. The course page shows what is available now and the release dates. Reply to this email if you have a question.</p>
     </div>`
-        : `<p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#475569;">
+        : p.international
+          ? `<p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#475569;">
+      Your course access is ready, and you're now a student on the DigitalSkillX platform. I'm glad you're here.
+    </p>`
+          : `<p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#475569;">
       Your course access is now ready — you are a student on the DigitalSkillX platform.
     </p>`
     }

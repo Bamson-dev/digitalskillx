@@ -22,6 +22,7 @@ import {
   type BachsEvent,
 } from "./bachs-core";
 import type { BachsExternalResult } from "./bachs-external-fulfillment";
+import type { BachsAlertInput } from "./bachs-alerts";
 
 export type BachsWebhookDeps = {
   db: { from(table: string): any };
@@ -41,6 +42,8 @@ export type BachsWebhookDeps = {
     rawEvent: unknown;
   }) => Promise<{ ok: boolean; retryable?: boolean; reason?: string }>;
   log: (level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>) => void;
+  /** Owner email alert (held / webhook failure / enrolment failure). Optional in tests. */
+  alert?: (input: BachsAlertInput) => Promise<void>;
 };
 
 export type BachsWebhookResponse = { status: number; body: Record<string, unknown> };
@@ -56,6 +59,7 @@ export async function handleBachsWebhook(
 ): Promise<BachsWebhookResponse> {
   if (!deps.webhookSecret) {
     deps.log("error", "webhook_secret_not_configured", {});
+    await deps.alert?.({ kind: "webhook_failure", reason: "webhook_secret_not_configured" });
     return { status: 503, body: { error: "Webhook not configured" } };
   }
 
@@ -69,11 +73,15 @@ export async function handleBachsWebhook(
   });
   if (!signatureOk) {
     deps.log("warn", "invalid_signature", {});
+    await deps.alert?.({ kind: "webhook_failure", reason: "invalid_signature" });
     return { status: 401, body: { error: "Invalid signature" } };
   }
 
   const event = parseBachsEvent(params.rawBody);
-  if (!event) return { status: 400, body: { error: "Invalid payload" } };
+  if (!event) {
+    await deps.alert?.({ kind: "webhook_failure", reason: "invalid_payload" });
+    return { status: 400, body: { error: "Invalid payload" } };
+  }
 
   let rawEvent: unknown = null;
   try {
@@ -85,6 +93,12 @@ export async function handleBachsWebhook(
   if (event.kind === "expired") {
     const result = await deps.registerExpired({ event, rawEvent });
     if (!result.ok && result.retryable) {
+      await deps.alert?.({
+        kind: "webhook_failure",
+        reason: result.reason ?? "expired_registration_failed",
+        reference: event.checkoutId,
+        customerEmail: event.customerEmail,
+      });
       return { status: 503, body: { error: result.reason ?? "expired_registration_failed" } };
     }
     return { status: 200, body: { received: true, expired: true, reason: result.reason ?? null } };
@@ -138,6 +152,12 @@ export async function handleBachsWebhook(
       reference: result.reference,
       reason: result.reason,
       retryable: result.retryable,
+    });
+    await deps.alert?.({
+      kind: result.reason === "fulfilment_error" ? "enrolment_failure" : "held",
+      reason: result.reason,
+      reference: result.reference,
+      customerEmail: event.customerEmail,
     });
     if (result.retryable) {
       return { status: 503, body: { error: result.reason, held: true, reference: result.reference } };
@@ -193,6 +213,12 @@ export async function handleBachsWebhook(
       reference,
       status: result.status,
       error: result.error,
+    });
+    await deps.alert?.({
+      kind: "enrolment_failure",
+      reason: "native_fulfillment_failed",
+      reference,
+      detail: result.error,
     });
     const permanent =
       Boolean(result.permanent) || result.status === 404 || result.status === 422;

@@ -6,6 +6,7 @@ import { fulfillPurchase } from "@/lib/purchase";
 import { sendMagicLinkEmail } from "@/lib/auth-email";
 import { siteUrl } from "@/lib/org";
 import { secureLog } from "@/lib/secure-log";
+import { alertBachsOwner } from "./bachs-alerts-server";
 import { sendBachsCourseAccessEmail } from "@/lib/system-email-triggers";
 import { trackExternalPurchase } from "@/lib/purchase-tracking";
 import { getBachsCheckoutSession } from "@/lib/payments/bachs";
@@ -108,6 +109,14 @@ export async function refulfilBachsExternalByReference(
     return { ok: false, error: "held_record_not_a_success_event" };
   }
   const result = await fulfilBachsExternalEvent({ event, rawEvent, admin: client });
+  if (!result.ok) {
+    await alertBachsOwner({
+      kind: result.reason === "fulfilment_error" ? "enrolment_failure" : "held",
+      reason: result.reason,
+      reference: result.reference,
+      customerEmail: event.customerEmail,
+    });
+  }
   return result.ok ? { ok: true } : { ok: false, error: result.reason };
 }
 
@@ -141,9 +150,18 @@ export async function fulfilBachsCheckoutById(
     paymentStatus: session?.paymentStatus ?? null,
     data: {},
   };
-  return fulfilBachsExternalEvent({
+  const result = await fulfilBachsExternalEvent({
     event,
     rawEvent: { synthetic: "fulfil_by_checkout_id", checkout_id: checkoutId, session: session?.raw ?? null },
     admin,
   });
+  if (!result.ok) {
+    await alertBachsOwner({
+      kind: result.reason === "fulfilment_error" ? "enrolment_failure" : "held",
+      reason: result.reason,
+      reference: result.reference,
+      customerEmail: event.customerEmail,
+    });
+  }
+  return result;
 }

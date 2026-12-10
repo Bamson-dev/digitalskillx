@@ -12,6 +12,7 @@ import {
   RECOVERY_TEST_COURSE_ID,
   RECOVERY_TEST_GROUP_EMAIL,
   RECOVERY_TEST_RECIPIENT,
+  USD_RECOVERY_TEST_RECIPIENT,
   clampToSendWindow,
   isExcludedRecoveryEmail,
   type RecoveryConfig,
@@ -127,6 +128,39 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function iso(ms: number) {
   return new Date(ms).toISOString();
+}
+
+/** Provider sending window: USD groups use the Bachs window, NGN groups the shared one. */
+function sendWindowFor(group: Pick<Group, "provider">, cfg: RecoveryConfig) {
+  return group.provider === "bachs" ? cfg.bachsSendWindow : cfg.sendWindow;
+}
+
+/** Start of the next Africa/Lagos day's USD sending window (daily-cap postponement). */
+function nextBachsWindowStart(now: number, cfg: RecoveryConfig) {
+  const LAGOS = 3_600_000;
+  const local = now + LAGOS;
+  const dayStart = Math.floor(local / 86_400_000) * 86_400_000;
+  return dayStart + 86_400_000 + cfg.bachsSendWindow.startMinutes * 60_000 - LAGOS;
+}
+
+/** USD recovery emails already sent in the current Africa/Lagos day. */
+async function countBachsSentToday(db: Db, now: number): Promise<number> {
+  const LAGOS = 3_600_000;
+  const local = now + LAGOS;
+  const dayStartUtc = Math.floor(local / 86_400_000) * 86_400_000 - LAGOS;
+  const { data: groups } = await db
+    .from("payment_recovery_groups")
+    .select("id")
+    .eq("provider", "bachs");
+  const ids = ((groups ?? []) as Array<{ id: string }>).map((g) => g.id);
+  if (!ids.length) return 0;
+  const { data: messages } = await db
+    .from("payment_recovery_messages")
+    .select("id")
+    .in("group_id", ids)
+    .eq("status", "sent")
+    .gte("sent_at", iso(dayStartUtc));
+  return ((messages ?? []) as unknown[]).length;
 }
 
 export function isValidRecoveryEmail(email: string | null | undefined) {
@@ -643,7 +677,7 @@ async function afterTerminal(db: Db, deps: RecoveryDeps, groupId: string, kind: 
           ? now + deps.config.failedDelayMs
           : Math.max(Date.parse(group.first_attempt_at) + deps.config.abandonedDelayMs, now);
       patch.recovery_status = "scheduled";
-      patch.next_message_at = iso(clampToSendWindow(due, deps.config.sendWindow));
+      patch.next_message_at = iso(clampToSendWindow(due, sendWindowFor(group, deps.config)));
     }
   }
   await updateGroup(db, groupId, patch, now);
@@ -782,12 +816,12 @@ function nextStep(group: Group, _cfg: RecoveryConfig): RecoveryStep | null {
  * When the email after `step` is due: offset from the first email, never sooner
  * than minGap after now, and always inside the Lagos sending window.
  */
-function scheduleAfter(step: RecoveryStep, initialSentMs: number, sentMs: number, cfg: RecoveryConfig) {
+function scheduleAfter(step: RecoveryStep, initialSentMs: number, sentMs: number, cfg: RecoveryConfig, group?: Pick<Group, "provider">) {
   const idx = Math.max(sequenceIndex(step), 0);
   const nextOffset = cfg.sequenceOffsetsMs[idx + 1];
   if (nextOffset === undefined) return null;
   const due = Math.max(initialSentMs + nextOffset, sentMs + cfg.minGapMs);
-  return clampToSendWindow(due, cfg.sendWindow);
+  return clampToSendWindow(due, group ? sendWindowFor(group, cfg) : cfg.sendWindow);
 }
 
 async function isSuppressed(db: Db, email: string) {
@@ -919,7 +953,7 @@ async function deliver(
       .eq("id", claim.id);
     const initialMs = group.initial_sent_at ? Date.parse(group.initial_sent_at) : now;
     const next = step === "manual" && group.initial_sent_at ? group.next_message_at : (() => {
-      const at = scheduleAfter(step, initialMs, now, deps.config);
+      const at = scheduleAfter(step, initialMs, now, deps.config, group);
       return at === null ? null : iso(Math.max(at, now));
     })();
     const finished = step === "final_288h" || (step !== "manual" && next === null);
@@ -963,7 +997,8 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
     .limit(limit ?? deps.config.batchLimit);
   if (error) return { ok: false as const, error: error.message };
 
-  const summary = { due: 0, sent: 0, failed: 0, closedPaid: 0, closedAlreadyOwned: 0, closedTestAddress: 0, postponed: 0, suppressed: 0, expired: 0 };
+  const summary = { due: 0, sent: 0, failed: 0, closedPaid: 0, closedAlreadyOwned: 0, closedTestAddress: 0, postponed: 0, suppressed: 0, expired: 0, capped: 0 };
+  let bachsSentToday: number | null = null;
   for (const group of (data ?? []) as Group[]) {
     summary.due += 1;
 
@@ -1043,11 +1078,23 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
       continue;
     }
 
-    const windowAt = clampToSendWindow(now, deps.config.sendWindow);
+    const windowAt = clampToSendWindow(now, sendWindowFor(group, deps.config));
     if (windowAt > now) {
       await updateGroup(db, group.id, { next_message_at: iso(windowAt) }, now);
       summary.postponed += 1;
       continue;
+    }
+
+    // USD daily cap (BACHS_RECOVERY_DAILY_CAP, default 50/Lagos day).
+    // Nigerian sending is never capped by this.
+    if (group.provider === "bachs") {
+      if (bachsSentToday === null) bachsSentToday = await countBachsSentToday(db, now);
+      if (bachsSentToday >= deps.config.bachsDailyCap) {
+        await updateGroup(db, group.id, { next_message_at: iso(nextBachsWindowStart(now, deps.config)) }, now);
+        summary.capped += 1;
+        summary.postponed += 1;
+        continue;
+      }
     }
 
     const step = nextStep(group, deps.config);
@@ -1056,7 +1103,10 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
       continue;
     }
     const outcome = await deliver(db, deps, group, step, 0);
-    if (outcome === "sent") summary.sent += 1;
+    if (outcome === "sent") {
+      summary.sent += 1;
+      if (group.provider === "bachs" && bachsSentToday !== null) bachsSentToday += 1;
+    }
     else if (outcome === "failed") summary.failed += 1;
   }
   return { ok: true as const, ...summary };
@@ -1475,6 +1525,111 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
   });
   if (result.messageId) return { ok: true as const, messageId: result.messageId };
   return { ok: false as const, error: result.error ?? "Test email could not be sent." };
+}
+
+/**
+ * Dedicated USD admin test group, mirroring ensureRecoveryTestGroup:
+ * never scheduled (recovery_status "none", no message rows), exists so
+ * USD test emails carry a real tokenised opt-out link. Identity is the
+ * Bachs Masterclass product, distinct from the NGN test group.
+ */
+async function ensureUsdRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Group> {
+  const find = () =>
+    db
+      .from("payment_recovery_groups")
+      .select("*")
+      .eq("customer_email", RECOVERY_TEST_GROUP_EMAIL)
+      .eq("product_type", "course")
+      .eq("product_id", "bachs:ai_ads_masterclass")
+      .eq("is_open", true)
+      .maybeSingle();
+  const existing = await find();
+  if (existing.data) return existing.data as Group;
+  const insert = await db
+    .from("payment_recovery_groups")
+    .insert({
+      customer_email: RECOVERY_TEST_GROUP_EMAIL,
+      customer_name: "Bamidele (admin test)",
+      customer_phone: null,
+      student_id: null,
+      course_id: RECOVERY_TEST_COURSE_ID,
+      product_type: "course",
+      product_id: "bachs:ai_ads_masterclass",
+      product_context: {
+        admin_test: true,
+        provider: "bachs",
+        payment_link_id: "pl_bf594131feb6",
+        payment_link_url: "https://checkout.bachs.io/pay/pl_bf594131feb6",
+      },
+      product_title: "AI Ads Automation Masterclass",
+      amount_kobo: 1999,
+      currency: "USD",
+      provider: "bachs",
+      payment_status: "awaiting_payment",
+      recovery_status: "none",
+      source: "checkout",
+      bank_reference: generateBankReference(deps.randomToken),
+      retry_token: deps.randomToken(24),
+      first_attempt_at: iso(deps.now()),
+    })
+    .select("*")
+    .maybeSingle();
+  if (!insert.error && insert.data) {
+    const group = insert.data as Group;
+    await event(db, group.id, "admin_test_group_created", {
+      purpose: "USD admin test-send group. Never scheduled (no message rows, recovery_status none).",
+    });
+    return group;
+  }
+  if (isDuplicate(insert.error)) {
+    const winner = await find();
+    if (winner.data) return winner.data as Group;
+  }
+  throw new Error(insert.error?.message ?? "usd_test_group_unavailable");
+}
+
+/**
+ * Admin test send of one USD recovery letter (any of the 15 steps).
+ * Hard-wired to USD_RECOVERY_TEST_RECIPIENT (bamzonline1@gmail.com):
+ * no caller-supplied recipient, refuses if the constant ever changes.
+ * Renders the Masterclass letter at $19.99 with the real Bachs payment
+ * link and a real tokenised opt-out link from the USD test group.
+ * Bypasses the sending gate on purpose: it is the pre-activation proof.
+ */
+export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step: string = "initial") {
+  if (USD_RECOVERY_TEST_RECIPIENT !== "bamzonline1@gmail.com") {
+    return { ok: false as const, error: "USD test recipient is not the owner's address. Refusing to send." };
+  }
+  const valid = RECOVERY_SEQUENCE.some((s) => s.step === step);
+  if (!valid) return { ok: false as const, error: `Unknown USD recovery step: ${step}` };
+  let group: Group;
+  try {
+    group = await ensureUsdRecoveryTestGroup(db, deps);
+  } catch {
+    return { ok: false as const, error: "The USD admin test group could not be prepared. Test email was not sent." };
+  }
+  const links = recoveryLinks(deps.siteUrl, group.retry_token);
+  const email = renderUsdRecoveryEmail({
+    step: step as RecoveryStep,
+    firstName: "Bamidele",
+    productTitle: group.product_title,
+    amountMinor: group.amount_kobo,
+    paymentUrl: "https://checkout.bachs.io/pay/pl_bf594131feb6",
+    optOutUrl: links.optOutUrl,
+  });
+  const today = new Date(deps.now()).toISOString().slice(0, 10);
+  const result = await deps.sendEmail({
+    to: USD_RECOVERY_TEST_RECIPIENT,
+    subject: email.subject,
+    html: email.html,
+    idempotencyKey: `payment-recovery/test-usd-${step}/${today}/${deps.now()}`,
+    tags: [
+      { name: "category", value: "payment_recovery" },
+      { name: "step", value: `test_usd_${step}` },
+    ],
+  });
+  if (result.messageId) return { ok: true as const, messageId: result.messageId, step };
+  return { ok: false as const, error: result.error ?? "USD test email could not be sent." };
 }
 
 export async function addNote(db: Db, groupId: string, text: string, actorId: string | null) {
