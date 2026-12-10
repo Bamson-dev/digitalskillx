@@ -73,7 +73,7 @@ export const RECOVERY_PAYMENT_PAGE_URL = "https://aimoneycode.com.ng/complete-yo
  * (Bachs buttons for Masterclass $19.99 / Bundle $24.98 / Agency
  * $29.99) with no Nigerian payment methods. The abandoned product and
  * price ride along as query params so the page can highlight the right
- * offer. The Nigerian page above is untouched.
+ * offer. The Nigerian page above is untouched. Owner directive 2026-12-10.
  */
 export const USD_RECOVERY_PAYMENT_PAGE_URL =
   "https://aimoneycode.com.ng/complete-your-payment-global/";
