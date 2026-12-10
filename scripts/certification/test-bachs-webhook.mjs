@@ -47,7 +47,10 @@ const {
   generateBachsReference,
   resolveGatewayRoute,
   amountCurrencyMatches,
-  BACHS_USD_CURRENCY_OPTIONS,
+  BACHS_USD_PAYMENT_METHOD_TYPES,
+  bachsUsdPaymentMethodTypes,
+  parseBachsAmountMinor,
+  classifyBachsExternalAmount,
   BACHS_SIGNATURE_TOLERANCE_SECONDS,
 } = await import(join(root, "lib/payments/bachs-core.ts"));
 
@@ -199,7 +202,9 @@ await test("event parsing: collection.succeeded is a success kind", () => {
 
 await test("event parsing: unknown types are 'other', garbage is null", () => {
   const ev = parseBachsEvent(JSON.stringify({ id: "e", type: "checkout.expired", data: {} }));
-  assert.equal(ev.kind, "other");
+  assert.equal(ev.kind, "expired");
+  const other = parseBachsEvent(JSON.stringify({ id: "e2", type: "refund.paid", data: {} }));
+  assert.equal(other.kind, "other");
   assert.equal(parseBachsEvent("not json"), null);
   assert.equal(parseBachsEvent(JSON.stringify({ data: {} })), null);
 });
@@ -330,7 +335,21 @@ await test("routing: USD amount is price_usd verbatim, never an NGN conversion",
     resolveGatewayRoute({ currency: "USD", priceUsd: 15, bachsConfigured: true }).amountMinor,
     1_500,
   );
-  assert.deepEqual([...BACHS_USD_CURRENCY_OPTIONS], ["USD_CARD"]);
+  // Corridors live in payment_method_types (docs.bachs.io): USD card +
+  // one Mobile Money corridor per supported market.
+  assert.deepEqual([...BACHS_USD_PAYMENT_METHOD_TYPES], [
+    "USD_CARD", "MOMO_GHS", "MOMO_KES", "MOMO_TZS", "MOMO_UGX",
+    "MOMO_XAF", "MOMO_XOF", "MOMO_RWF", "MOMO_MWK", "MOMO_ZMW",
+  ]);
+  assert.deepEqual(bachsUsdPaymentMethodTypes({}), [...BACHS_USD_PAYMENT_METHOD_TYPES]);
+  assert.deepEqual(
+    bachsUsdPaymentMethodTypes({ BACHS_PAYMENT_METHOD_TYPES: "usd_card, momo_ghs" }),
+    ["USD_CARD", "MOMO_GHS"],
+  );
+  assert.deepEqual(
+    bachsUsdPaymentMethodTypes({ BACHS_PAYMENT_METHOD_TYPES: "!!!" }),
+    [...BACHS_USD_PAYMENT_METHOD_TYPES],
+  );
 });
 
 /* ------------------------- fulfilment validation ------------------------ */
@@ -394,15 +413,19 @@ await test("reference generation is namespaced and unique", () => {
 
 /* ------------------------------ wiring contract ------------------------------ */
 
-await test("webhook route: verifies signature before parsing, dedupes, fulfils via shared core", async () => {
+await test("webhook route: thin wrapper over the certified handler", async () => {
   const route = await read("app/api/webhooks/bachs/route.ts");
-  const verifyIdx = route.indexOf("verifyBachsWebhookSignature({");
-  const parseIdx = route.indexOf("parseBachsEvent(rawBody)");
-  assert.ok(verifyIdx > -1 && parseIdx > verifyIdx, "signature check must precede parsing");
-  assert.match(route, /bachsEventAlreadySeen/);
-  assert.match(route, /completePaidCheckout\(reference\)/);
+  assert.match(route, /handleBachsWebhook\(/);
+  assert.match(route, /fulfilBachsExternalEvent/);
+  assert.match(route, /registerBachsExpiredCheckout/);
+  assert.match(route, /completePaidCheckout/);
   assert.match(route, /trackNativeCoursePurchase/);
-  assert.match(route, /status: 401/);
+  const handler = await read("lib/payments/bachs-webhook-handler.ts");
+  const verifyIdx = handler.indexOf("verifyBachsWebhookSignature({");
+  const parseIdx = handler.indexOf("parseBachsEvent(params.rawBody)");
+  assert.ok(verifyIdx > -1 && parseIdx > verifyIdx, "signature check must precede parsing");
+  assert.match(handler, /bachsEventAlreadySeen/);
+  assert.match(handler, /status: 401/);
 });
 
 await test("guest-checkout: verification dispatches by transaction provider", async () => {
@@ -438,9 +461,11 @@ await test("initialize: currency routing creates the right pending tx per gatewa
   assert.doesNotMatch(route, /price_ngn\s*\/|exchange|fxRate|usdRate/i);
 });
 
-await test("bachs client: USD sessions use the USD_CARD corridor", async () => {
+await test("bachs client: documented session shape (string amount, corridors)", async () => {
   const client = await read("lib/payments/bachs.ts");
-  assert.match(client, /currency_options: \[\.\.\.BACHS_USD_CURRENCY_OPTIONS\]/);
+  assert.match(client, /payment_method_types: bachsUsdPaymentMethodTypes\(/);
+  assert.match(client, /amount: bachsMinorToAmountString\(params\.amountMinor\)/);
+  assert.doesNotMatch(client, /currency_options:/);
   assert.match(client, /currency: "USD";/);
   assert.doesNotMatch(client, /currency: "NGN";/);
 });
@@ -476,6 +501,771 @@ await test("no real Bachs keys anywhere in the new code", async () => {
   // The pure core never touches credentials at all.
   const core = await read("lib/payments/bachs-core.ts");
   assert.doesNotMatch(core, /BACHS_SECRET_KEY|BACHS_WEBHOOK_SECRET|process\.env/);
+});
+
+
+/* ==================================================================== */
+/* International payment-link funnel: END-TO-END OFFLINE SIMULATION      */
+/*                                                                       */
+/* No test payment is possible and no real charge may be made, so this   */
+/* drives signed, documented-shape payloads (docs.bachs.io, 2026-12-10)  */
+/* through the actual webhook handler + external fulfilment + recovery   */
+/* registration with the Bachs API verification layer stubbed to the      */
+/* documented session shape. Nothing is sent to Meta/Resend/Bachs.       */
+/* ==================================================================== */
+
+const { identifyBachsExternalProduct, BACHS_EXTERNAL_PRODUCTS } = await import(
+  join(root, "lib/payments/bachs-external-products.ts")
+);
+const { fulfilBachsExternalPayment, normalizeBachsSession } = await import(
+  join(root, "lib/payments/bachs-external-fulfillment.ts")
+);
+const { handleBachsWebhook } = await import(join(root, "lib/payments/bachs-webhook-handler.ts"));
+const { registerBachsExpiredCheckout } = await import(
+  join(root, "lib/payment-recovery/bachs-expired.ts")
+);
+const recoveryEngine = await import(join(root, "lib/payment-recovery/engine.ts"));
+const { readRecoveryConfig } = await import(join(root, "lib/payment-recovery/config.ts"));
+const { renderUsdRecoveryEmail, formatUsd } = await import(
+  join(root, "lib/payment-recovery/templates-usd.ts")
+);
+const { buildMetaPurchaseEvent, normalizePhoneDigits } = await import(
+  join(root, "lib/purchase-tracking-payload.ts")
+);
+const { createHash } = await import("node:crypto");
+
+const MASTERCLASS = BACHS_EXTERNAL_PRODUCTS[0];
+const BUNDLE = BACHS_EXTERNAL_PRODUCTS[1];
+const AGENCY = BACHS_EXTERNAL_PRODUCTS[2];
+
+/* In-memory DB fake (transactions/courses/enrollments/profiles/recovery) */
+function simDb() {
+  const tables = {};
+  let seq = 0;
+  const t = (name) => (tables[name] ??= []);
+  const UNIQUE = {
+    transactions: [(r) => `ref:${r.reference}`],
+    payment_recovery_groups: [
+      (r) => (r.is_open ? `open:${r.customer_email.toLowerCase()}:${r.product_type}:${r.product_id}` : null),
+      (r) => `bank:${r.bank_reference}`,
+      (r) => `tok:${r.retry_token}`,
+    ],
+    payment_recovery_attempts: [(r) => `ref:${r.reference}`],
+    payment_recovery_messages: [(r) => `step:${r.group_id}:${r.step}:${r.manual_seq ?? 0}`],
+    enrollments: [(r) => `enr:${r.student_id}:${r.course_id}`],
+  };
+  const DEFAULTS = {
+    payment_recovery_groups: { recovery_status: "none", is_open: true, emails_sent: 0, provider: "paystack" },
+    payment_recovery_attempts: { verify_count: 0, verify_failures: 0, provider: "paystack" },
+  };
+  const pick = (row, col) => {
+    if (col.includes("->>")) {
+      const [c, k] = col.split("->>");
+      return row[c]?.[k] ?? null;
+    }
+    return row[col] ?? null;
+  };
+  function violates(table, row, ignore) {
+    for (const key of UNIQUE[table] ?? []) {
+      const k = key(row);
+      if (k && t(table).some((r) => r !== ignore && key(r) === k)) return true;
+    }
+    return false;
+  }
+  function builder(table) {
+    const st = { op: "select", filters: [], payload: null, want: false, order: null, max: null };
+    const match = (row) =>
+      st.filters.every(({ type, col, val }) => {
+        const v = pick(row, col);
+        if (type === "eq") return v === val;
+        if (type === "is") return v === val;
+        if (type === "not_is") return v !== val;
+        if (type === "in") return val.includes(v);
+        if (type === "lte") return v !== null && String(v) <= String(val);
+        if (type === "gte") return v !== null && String(v) >= String(val);
+        return true;
+      });
+    async function exec() {
+      await new Promise((r) => setImmediate(r));
+      const rows = t(table);
+      if (st.op === "insert") {
+        const row = { ...(DEFAULTS[table] ?? {}), ...st.payload };
+        row.id ??= `${table}_${++seq}`;
+        row.created_at ??= new Date().toISOString();
+        if (violates(table, row)) return { data: null, error: { code: "23505", message: "duplicate key" } };
+        rows.push(row);
+        return { data: st.want ? [{ ...row }] : null, error: null };
+      }
+      if (st.op === "update") {
+        const hit = rows.filter(match);
+        for (const row of hit) {
+          if (violates(table, { ...row, ...st.payload }, row)) {
+            return { data: null, error: { code: "23505", message: "duplicate key" } };
+          }
+          Object.assign(row, st.payload);
+        }
+        return { data: st.want ? hit.map((r) => ({ ...r })) : null, error: null };
+      }
+      let hit = rows.filter(match).map((r) => ({ ...r }));
+      if (st.order) hit.sort((a, b) => String(a[st.order]).localeCompare(String(b[st.order])));
+      if (st.max != null) hit = hit.slice(0, st.max);
+      return { data: hit, error: null };
+    }
+    const api = {
+      insert(p) { st.op = "insert"; st.payload = p; return api; },
+      update(p) { st.op = "update"; st.payload = p; return api; },
+      select() { st.want = true; return api; },
+      eq(col, val) { st.filters.push({ type: "eq", col, val }); return api; },
+      is(col, val) { st.filters.push({ type: "is", col, val }); return api; },
+      not(col, op, val) { st.filters.push({ type: "not_is", col, val }); return api; },
+      in(col, val) { st.filters.push({ type: "in", col, val }); return api; },
+      lte(col, val) { st.filters.push({ type: "lte", col, val }); return api; },
+      gte(col, val) { st.filters.push({ type: "gte", col, val }); return api; },
+      order(col) { st.order = col; return api; },
+      limit(n) { st.max = n; return api; },
+      async maybeSingle() {
+        const r = await exec();
+        return { data: Array.isArray(r.data) ? r.data[0] ?? null : r.data, error: r.error };
+      },
+      then(res, rej) { return exec().then(res, rej); },
+    };
+    return api;
+  }
+  return { from: builder, tables, t };
+}
+
+function seedCourses(db) {
+  db.t("courses").push(
+    { id: MASTERCLASS.courseId, title: "AI Ads Automation Masterclass", visibility: "published" },
+    { id: BUNDLE.additionalCourseIds[0], title: "AI Ads Profit Kit", visibility: "draft" },
+    { id: AGENCY.courseId, title: "AI Ad Agency Program", visibility: "published" },
+  );
+}
+
+/** Documented GET /v1/checkout-sessions/{id} shape for a paid link checkout. */
+function documentedSession({ checkoutId, product, email, name, phone, billingCurrency = "USD", chargeAmount, chargeCurrency, paymentMethod = "CARD" }) {
+  const amount = (product.expectedAmountMinor / 100).toFixed(2);
+  return {
+    checkout_id: checkoutId,
+    status: "completed",
+    payment_status: "succeeded",
+    source_type: "PAYMENT_LINK",
+    amount,
+    currency: "USD",
+    billing_currency: billingCurrency,
+    reference: null,
+    payment_method: paymentMethod,
+    customer: { id: "cust_1", email, name },
+    customer_details: { email, name },
+    products: [
+      {
+        product_id: product.productId,
+        product_name: product.title,
+        quantity: 1,
+        unit_amount: amount,
+        currency: "USD",
+        price_type: "fixed",
+        line_total: amount,
+      },
+    ],
+    charge: {
+      payment_id: "pay_1",
+      billing_reason: "purchase",
+      status: "succeeded",
+      amount: chargeAmount ?? amount,
+      currency: chargeCurrency ?? "USD",
+      fee_usd: "0.38",
+    },
+    metadata: {},
+    success_url: product.successUrl,
+    created_at: "2026-12-10T10:00:00.000Z",
+    expires_at: "2026-12-10T11:00:00.000Z",
+    completed_at: "2026-12-10T10:05:00.000Z",
+    ...(phone ? { customer: { id: "cust_1", email, name, phone_number: phone } } : {}),
+  };
+}
+
+/** Documented collection.succeeded shape (adaptive: payment currency). */
+function collectionEvent({ checkoutId, product, email, name, amount, currency, settlementAmount, settlementCurrency }) {
+  return {
+    id: `evt_${checkoutId}_col`,
+    type: "collection.succeeded",
+    created_at: "2026-12-10T10:05:01.000Z",
+    organization_id: "acct_1",
+    data: {
+      charge_id: "ch_1a2b3c",
+      checkout_id: checkoutId,
+      reference: null,
+      status: "SUCCEEDED",
+      amount,
+      currency,
+      settlement_amount: settlementAmount,
+      settlement_currency: settlementCurrency,
+      processing_fee: "0.38",
+      processing_fee_currency: "USD",
+      fee_bearer: "merchant",
+      product_cart: [{ product_id: product.productId, quantity: 1 }],
+      customer: { id: "cust_1", email, name },
+      payment_method_details: { type: "card", card: { brand: "visa", last4: "4242" } },
+      metadata: {},
+    },
+  };
+}
+
+/** Documented checkout.completed shape (no product field). */
+function completedEvent({ checkoutId, product, email, name, phone }) {
+  const amount = (product.expectedAmountMinor / 100).toFixed(2);
+  return {
+    id: `evt_${checkoutId}_done`,
+    type: "checkout.completed",
+    created_at: "2026-12-10T10:05:02.000Z",
+    organization_id: "acct_1",
+    data: {
+      checkout_id: checkoutId,
+      status: "completed",
+      mode: "payment",
+      payment_status: "paid",
+      amount,
+      subtotal: amount,
+      discount: null,
+      currency: "USD",
+      reference: null,
+      customer: { customer_id: "cust_1", email, name, phone_number: phone ?? null, metadata: {} },
+      customer_details: { email, name },
+      charge: {
+        id: "ch_1a2b3c",
+        amount,
+        currency: "USD",
+        settlement_currency: "USD",
+        settlement_amount: amount,
+        status: "succeeded",
+        metadata: {},
+      },
+      subscription: null,
+      success_url: product.successUrl,
+      metadata: {},
+      completed_at: "2026-12-10T10:05:00.000Z",
+      expires_at: "2026-12-10T11:00:00.000Z",
+      created_at: "2026-12-10T10:00:00.000Z",
+    },
+  };
+}
+
+function simHarness({ sessions = {} } = {}) {
+  const db = simDb();
+  seedCourses(db);
+  const calls = { enrolled: [], emails: [], capi: [], logs: [], students: [] };
+  let studentSeq = 0;
+  const deps = {
+    db,
+    now: () => Date.parse("2026-12-10T10:06:00Z"),
+    verifySession: async (checkoutId) => {
+      const raw = sessions[checkoutId];
+      return raw ? normalizeBachsSession(raw) : null;
+    },
+    resolveStudent: async ({ email, fullName }) => {
+      const existing = db.t("profiles").find((p) => p.email === email);
+      if (existing) {
+        return { studentId: existing.id, email, fullName: existing.full_name, isNewAccount: false };
+      }
+      const student = { id: `student_${++studentSeq}`, email, full_name: fullName ?? email };
+      db.t("profiles").push(student);
+      calls.students.push(student);
+      return { studentId: student.id, email, fullName: student.full_name, isNewAccount: true, password: "sim-password" };
+    },
+    enroll: async (params) => {
+      calls.enrolled.push(params);
+      // Mirror fulfillPurchase: enrol + claim pending tx to success.
+      if (!db.t("enrollments").some((e) => e.student_id === params.studentId && e.course_id === params.courseId)) {
+        db.t("enrollments").push({ id: `enr_${calls.enrolled.length}`, student_id: params.studentId, course_id: params.courseId });
+      }
+      if (!params.skipTransaction) {
+        const tx = db.t("transactions").find((r) => r.reference === params.reference && r.status === "pending");
+        if (tx) tx.status = "success";
+      }
+      return { ok: true };
+    },
+    sendAccessEmail: async (params) => {
+      calls.emails.push({ ...params, type: "bachs_course_access", provider: "bachs" });
+      return { sent: true };
+    },
+    trackPurchase: async (ctx) => {
+      calls.capi.push(ctx);
+      return { meta: "sent" };
+    },
+    log: (level, event, fields) => calls.logs.push({ level, event, fields }),
+  };
+  const webhookDeps = {
+    db,
+    webhookSecret: SECRET,
+    nowSeconds: () => NOW,
+    completePaidCheckout: async () => ({ ok: true }),
+    trackNativePurchase: async () => {},
+    fulfilExternal: (params) => fulfilBachsExternalPayment(deps, params),
+    registerExpired: async () => ({ ok: true, reason: "not_used_in_this_sim" }),
+    log: deps.log,
+  };
+  const deliver = async (payload) => {
+    const rawBody = JSON.stringify(payload);
+    return handleBachsWebhook(webhookDeps, {
+      rawBody,
+      signatureV2Header: signV2(rawBody, NOW),
+      legacySignatureHeader: null,
+      timestampHeader: String(NOW),
+    });
+  };
+  return { db, calls, deps, webhookDeps, deliver };
+}
+
+await test("identification: exact product/link ids only, fail-closed", () => {
+  assert.equal(identifyBachsExternalProduct({ productIds: [MASTERCLASS.productId] }).product.key, "ai_ads_masterclass");
+  assert.equal(identifyBachsExternalProduct({ paymentLinkId: BUNDLE.paymentLinkId }).product.key, "ai_ads_masterclass_profit_kit");
+  assert.equal(identifyBachsExternalProduct({ productIds: ["prod_unknown"] }).reason, "unknown_product");
+  assert.equal(identifyBachsExternalProduct({ productIds: [] }).reason, "no_product_identity");
+  assert.equal(
+    identifyBachsExternalProduct({ productIds: [MASTERCLASS.productId], paymentLinkId: AGENCY.paymentLinkId }).reason,
+    "conflicting_product_identity",
+  );
+  assert.equal(
+    identifyBachsExternalProduct({ productIds: [MASTERCLASS.productId, AGENCY.productId] }).reason,
+    "conflicting_product_identity",
+  );
+});
+
+await test("amount guard: unit mismatch and adaptive currency are diagnostic", () => {
+  assert.deepEqual(
+    classifyBachsExternalAmount({ expectedAmountMinor: 1999, verifiedAmountMinor: 1999, verifiedCurrency: "USD" }),
+    { ok: true },
+  );
+  assert.equal(
+    classifyBachsExternalAmount({ expectedAmountMinor: 1999, verifiedAmountMinor: 199900, verifiedCurrency: "USD" }).reason,
+    "unit_mismatch_suspected",
+  );
+  assert.equal(
+    classifyBachsExternalAmount({ expectedAmountMinor: 199900, verifiedAmountMinor: 1999, verifiedCurrency: "USD" }).reason,
+    "unit_mismatch_suspected",
+  );
+  assert.equal(
+    classifyBachsExternalAmount({ expectedAmountMinor: 1999, verifiedAmountMinor: 24280, verifiedCurrency: "GHS" }).reason,
+    "currency_mismatch",
+  );
+  assert.equal(parseBachsAmountMinor("19.99"), 1999);
+  assert.equal(parseBachsAmountMinor("242.80"), 24280);
+  assert.equal(parseBachsAmountMinor("garbage"), null);
+});
+
+await test("phone: international numbers never force-prefixed with 234", () => {
+  assert.equal(normalizePhoneDigits("+233241234567", { assumeNigerian: false }), "233241234567");
+  assert.equal(normalizePhoneDigits("+254712345678", { assumeNigerian: false }), "254712345678");
+  assert.equal(normalizePhoneDigits("0241234567", { assumeNigerian: false }), undefined);
+  assert.equal(normalizePhoneDigits("08031234567", { assumeNigerian: false }), "2348031234567");
+  assert.equal(normalizePhoneDigits("08031234567"), "2348031234567");
+  assert.equal(normalizePhoneDigits("+2348031234567"), "2348031234567");
+});
+
+for (const product of BACHS_EXTERNAL_PRODUCTS) {
+  await test(`E2E sim: ${product.key} collection+completed pair enrols once, CAPI once`, async () => {
+    const checkoutId = `chk_sim_${product.key}`;
+    const email = "ama@example.com";
+    const session = documentedSession({ checkoutId, product, email, name: "Ama Serwaa", phone: "+233241234567" });
+    const sim = simHarness({ sessions: { [checkoutId]: session } });
+    const amount = (product.expectedAmountMinor / 100).toFixed(2);
+
+    const first = await sim.deliver(
+      collectionEvent({ checkoutId, product, email, name: "Ama Serwaa", amount, currency: "USD", settlementAmount: amount, settlementCurrency: "USD" }),
+    );
+    assert.equal(first.status, 200);
+    assert.equal(first.body.external, true);
+
+    const tx = sim.db.t("transactions").find((r) => r.reference === checkoutId);
+    assert.ok(tx, "transaction row created");
+    assert.equal(tx.provider, "bachs");
+    assert.equal(tx.currency, "USD");
+    assert.equal(tx.amount, product.expectedAmountMinor);
+    assert.equal(tx.status, "success");
+    assert.equal(tx.course_id, product.courseId);
+    assert.equal(tx.provider_data.product_key, product.key);
+    assert.equal(tx.provider_data.fulfillment_status, "enrolled");
+    assert.ok(tx.provider_data.purchase_tracking_sent_at, "CAPI marker in provider_data");
+
+    const enrolledCourses = sim.db.t("enrollments").map((e) => e.course_id).sort();
+    assert.deepEqual(enrolledCourses, [product.courseId, ...product.additionalCourseIds].sort());
+    assert.ok(sim.calls.emails.length >= 1);
+    assert.equal(sim.calls.emails[0].type, "bachs_course_access");
+    assert.equal(sim.calls.emails[0].provider, "bachs");
+    assert.equal(sim.calls.emails[0].reference, checkoutId);
+
+    assert.equal(sim.calls.capi.length, 1);
+    const capi = sim.calls.capi[0];
+    assert.equal(capi.reference, checkoutId);
+    assert.equal(capi.product.valueMajor, product.expectedAmountMinor / 100);
+    assert.equal(capi.product.currency, "USD");
+    assert.equal(capi.product.metaPixelId, "1043090941844015");
+    assert.equal(capi.assumeNigerianPhone, false);
+    // Payload shape: hashed email, event_id = reference, GH phone intact.
+    const payload = buildMetaPurchaseEvent(
+      { ...capi, customerPhone: "+233241234567" },
+      NOW,
+    );
+    const event = payload.data[0];
+    assert.equal(event.event_id, checkoutId);
+    assert.equal(event.custom_data.value, product.expectedAmountMinor / 100);
+    assert.equal(event.custom_data.currency, "USD");
+    assert.equal(event.user_data.em[0], createHash("sha256").update(email).digest("hex"));
+    assert.equal(
+      event.user_data.ph[0],
+      createHash("sha256").update("233241234567").digest("hex"),
+    );
+
+    // Second event of the pair + a duplicate redelivery: no-ops.
+    const second = await sim.deliver(completedEvent({ checkoutId, product, email, name: "Ama Serwaa", phone: "+233241234567" }));
+    assert.equal(second.status, 200);
+    assert.equal(second.body.alreadyFulfilled, true);
+    const dupe = await sim.deliver(
+      collectionEvent({ checkoutId, product, email, name: "Ama Serwaa", amount, currency: "USD", settlementAmount: amount, settlementCurrency: "USD" }),
+    );
+    assert.equal(dupe.status, 200);
+    assert.equal(sim.db.t("transactions").length, 1);
+    assert.equal(sim.calls.capi.length, 1, "CAPI fires once per reference");
+    assert.equal(sim.db.t("enrollments").length, 1 + product.additionalCourseIds.length);
+  });
+}
+
+await test("E2E sim: adaptive-pricing GHS collection still fulfils on USD base", async () => {
+  const checkoutId = "chk_sim_adaptive";
+  const email = "kwame@example.com";
+  const session = documentedSession({
+    checkoutId, product: MASTERCLASS, email, name: "Kwame Mensah",
+    billingCurrency: "GHS", chargeAmount: "242.80", chargeCurrency: "GHS", paymentMethod: "MOMO_GHS",
+  });
+  const sim = simHarness({ sessions: { [checkoutId]: session } });
+  const res = await sim.deliver(
+    collectionEvent({
+      checkoutId, product: MASTERCLASS, email, name: "Kwame Mensah",
+      amount: "242.80", currency: "GHS", settlementAmount: "19.61", settlementCurrency: "USD",
+    }),
+  );
+  assert.equal(res.status, 200);
+  const tx = sim.db.t("transactions")[0];
+  assert.equal(tx.status, "success");
+  assert.equal(tx.amount, 1999);
+  assert.equal(tx.currency, "USD");
+  assert.equal(tx.provider_data.charge_currency, "GHS");
+  assert.equal(sim.db.t("enrollments").length, 1);
+});
+
+await test("E2E sim: unknown product held with full payload, nobody enrolled", async () => {
+  const checkoutId = "chk_sim_unknown";
+  const session = documentedSession({ checkoutId, product: MASTERCLASS, email: "x@example.com", name: "X" });
+  session.products = [{ product_id: "prod_not_in_catalog", quantity: 1, unit_amount: "19.99", currency: "USD" }];
+  const sim = simHarness({ sessions: { [checkoutId]: session } });
+  const payload = collectionEvent({
+    checkoutId, product: { ...MASTERCLASS, productId: "prod_not_in_catalog" },
+    email: "x@example.com", name: "X", amount: "19.99", currency: "USD",
+    settlementAmount: "19.61", settlementCurrency: "USD",
+  });
+  const res = await sim.deliver(payload);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.held, true);
+  assert.equal(res.body.reason, "unknown_product");
+  const tx = sim.db.t("transactions")[0];
+  assert.equal(tx.status, "pending");
+  assert.equal(tx.provider_data.fulfillment_status, "attribution_required");
+  assert.equal(tx.provider_data.held_reason, "unknown_product");
+  assert.deepEqual(tx.provider_data.raw_event, payload);
+  assert.ok(tx.provider_data.verification, "verification response recorded");
+  assert.equal(sim.db.t("enrollments").length, 0);
+  assert.equal(sim.calls.capi.length, 0);
+  assert.equal(sim.calls.emails.length, 0);
+});
+
+await test("E2E sim: amount mismatch / unit mismatch / local-currency base all held", async () => {
+  const cases = [
+    { name: "mismatch", mutate: (s) => { s.amount = "9.99"; s.products[0].unit_amount = "9.99"; }, reason: "amount_mismatch" },
+    { name: "unit", mutate: (s) => { s.amount = "1999.00"; }, reason: "unit_mismatch_suspected" },
+    { name: "localbase", mutate: (s) => { s.amount = "242.80"; s.currency = "GHS"; }, reason: "currency_mismatch" },
+  ];
+  for (const c of cases) {
+    const checkoutId = `chk_sim_${c.name}`;
+    const session = documentedSession({ checkoutId, product: MASTERCLASS, email: "y@example.com", name: "Y" });
+    c.mutate(session);
+    const sim = simHarness({ sessions: { [checkoutId]: session } });
+    const res = await sim.deliver(completedEvent({ checkoutId, product: MASTERCLASS, email: "y@example.com", name: "Y" }));
+    assert.equal(res.body.held, true, c.name);
+    assert.equal(res.body.reason, c.reason, c.name);
+    assert.equal(sim.db.t("enrollments").length, 0, c.name);
+    assert.equal(sim.calls.capi.length, 0, c.name);
+    assert.equal(sim.db.t("transactions")[0].provider_data.held_reason, c.reason, c.name);
+  }
+});
+
+await test("E2E sim: verification unavailable held + retryable, then fulfils on retry", async () => {
+  const checkoutId = "chk_sim_retry";
+  const email = "zainab@example.com";
+  const sessions = {};
+  const sim = simHarness({ sessions });
+  const payload = completedEvent({ checkoutId, product: MASTERCLASS, email, name: "Zainab" });
+  const first = await sim.deliver(payload);
+  assert.equal(first.status, 503);
+  assert.equal(first.body.held, true);
+  assert.equal(sim.db.t("transactions")[0].provider_data.held_reason, "verification_unavailable");
+  sessions[checkoutId] = documentedSession({ checkoutId, product: MASTERCLASS, email, name: "Zainab" });
+  const second = await sim.deliver(payload);
+  assert.equal(second.status, 200);
+  assert.equal(sim.db.t("transactions")[0].status, "success");
+  assert.equal(sim.db.t("enrollments").length, 1);
+});
+
+await test("E2E sim: missing email held; bad signature rejected; free checkout ignored", async () => {
+  const checkoutId = "chk_sim_noemail";
+  const session = documentedSession({ checkoutId, product: MASTERCLASS, email: "a@example.com", name: "A" });
+  session.customer = null;
+  session.customer_details = null;
+  const sim = simHarness({ sessions: { [checkoutId]: session } });
+  const payload = completedEvent({ checkoutId, product: MASTERCLASS, email: "a@example.com", name: "A" });
+  payload.data.customer = null;
+  payload.data.customer_details = null;
+  const res = await sim.deliver(payload);
+  assert.equal(res.body.reason, "missing_email");
+  assert.equal(sim.db.t("enrollments").length, 0);
+
+  const rawBody = JSON.stringify(payload);
+  const bad = await handleBachsWebhook(sim.webhookDeps, {
+    rawBody,
+    signatureV2Header: signV2(rawBody, NOW, "whsec_wrong"),
+    legacySignatureHeader: null,
+  });
+  assert.equal(bad.status, 401);
+
+  const free = completedEvent({ checkoutId: "chk_sim_free", product: MASTERCLASS, email: "a@example.com", name: "A" });
+  free.data.payment_status = "no_payment_required";
+  free.data.amount = "0";
+  const freeRes = await sim.deliver(free);
+  assert.equal(freeRes.status, 200);
+  assert.equal(freeRes.body.ignored, "no_payment_required");
+});
+
+/* ---------------- checkout.expired → USD recovery ---------------- */
+
+function recoverySim({ sessions = {}, enrolledEmails = new Set(), sendingEnabled = false } = {}) {
+  const db = simDb();
+  seedCourses(db);
+  const calls = { emails: [], verifyBachs: [], verifyPaystack: [] };
+  let tokenSeq = 0;
+  const clock = { now: Date.parse("2026-12-10T12:00:00Z") };
+  const deps = {
+    now: () => clock.now,
+    config: {
+      ...readRecoveryConfig({
+        PAYMENT_RECOVERY_WINDOW_START_MINUTES: "0",
+        PAYMENT_RECOVERY_WINDOW_END_MINUTES: "1440",
+        ...(sendingEnabled ? { BACHS_RECOVERY_SENDING_ENABLED: "1" } : {}),
+      }),
+      enabled: true,
+    },
+    siteUrl: "https://www.digitalskillx.com",
+    randomToken: () => `tok${++tokenSeq}`.padEnd(32, "0"),
+    newReference: () => `ref_${++tokenSeq}`,
+    verify: async (reference) => {
+      calls.verifyPaystack.push(reference);
+      return { kind: "error", message: "must_not_be_called_for_bachs" };
+    },
+    verifyBachs: async (reference) => {
+      calls.verifyBachs.push(reference);
+      const raw = sessions[reference];
+      if (!raw) return { kind: "error", message: "unreachable" };
+      const session = normalizeBachsSession(raw);
+      if (session.paymentStatus === "succeeded" || session.status === "completed") {
+        return { kind: "ok", status: "success", amount: session.baseAmountMinor, currency: session.baseCurrency };
+      }
+      if (session.status === "expired") return { kind: "ok", status: "abandoned", gatewayResponse: "checkout_expired" };
+      return { kind: "ok", status: "pending" };
+    },
+    completePaidCheckout: async () => ({ ok: false, error: "must_not_be_called_for_bachs" }),
+    completeExternalPayment: async () => ({ ok: true }),
+    isAlreadyPaid: async (group) =>
+      enrolledEmails.has(group.customer_email) ? { matched: "enrollment" } : null,
+    sendEmail: async (params) => {
+      calls.emails.push(params);
+      return { messageId: `msg_${calls.emails.length}` };
+    },
+    loadProduct: async () => null,
+    createPendingTransaction: async () => {},
+    initializePaystack: async () => ({ authorizationUrl: "https://paystack.example" }),
+    fulfilBankTransfer: async () => ({ ok: true }),
+  };
+  return { db, deps, calls, clock };
+}
+
+function expiredEvent({ checkoutId, email, name }) {
+  return {
+    id: `evt_${checkoutId}_exp`,
+    type: "checkout.expired",
+    created_at: "2026-12-10T11:00:00.000Z",
+    organization_id: "acct_1",
+    data: {
+      checkout_id: checkoutId,
+      status: "expired",
+      mode: "payment",
+      payment_status: null,
+      amount: "19.99",
+      subtotal: "19.99",
+      discount: null,
+      currency: "USD",
+      reference: null,
+      customer: { customer_id: "cust_1", email, name, phone_number: "+233241234567", metadata: {} },
+      charge: null,
+      subscription: null,
+      success_url: MASTERCLASS.successUrl,
+      metadata: {},
+      completed_at: null,
+      expires_at: "2026-12-10T11:00:00.000Z",
+      created_at: "2026-12-10T10:00:00.000Z",
+    },
+  };
+}
+
+function expiredSession({ checkoutId, product, email, name }) {
+  const session = documentedSession({ checkoutId, product, email, name });
+  session.status = "expired";
+  session.payment_status = null;
+  session.charge = null;
+  session.completed_at = null;
+  return session;
+}
+
+await test("E2E sim: checkout.expired registers USD group; gate OFF sends nothing", async () => {
+  const checkoutId = "chk_sim_expired";
+  const email = "efua@example.com";
+  const sessions = { [checkoutId]: expiredSession({ checkoutId, product: MASTERCLASS, email, name: "Efua" }) };
+  const sim = recoverySim({ sessions });
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => (sessions[id] ? normalizeBachsSession(sessions[id]) : null),
+      isEnrolled: async () => false,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(expiredEvent({ checkoutId, email, name: "Efua" }))), rawEvent: expiredEvent({ checkoutId, email, name: "Efua" }) },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, "registered");
+  const group = sim.db.t("payment_recovery_groups")[0];
+  assert.equal(group.provider, "bachs");
+  assert.equal(group.currency, "USD");
+  assert.equal(group.amount_kobo, 1999);
+  assert.equal(group.product_id, "bachs:ai_ads_masterclass");
+  assert.equal(group.product_context.payment_link_url, MASTERCLASS.paymentLinkUrl);
+  const attempt = sim.db.t("payment_recovery_attempts")[0];
+  assert.equal(attempt.reference, checkoutId);
+  assert.equal(attempt.provider, "bachs");
+
+  // Reconcile: verified via Bachs only, becomes abandoned, scheduled.
+  await recoveryEngine.reconcileAttempts(sim.db, sim.deps);
+  assert.deepEqual(sim.calls.verifyBachs, [checkoutId]);
+  assert.deepEqual(sim.calls.verifyPaystack, []);
+  assert.equal(group.payment_status, "abandoned");
+  assert.equal(group.recovery_status, "scheduled");
+
+  // Due messages: gate OFF → postponed, zero emails, group stays open.
+  group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+  const summary = await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 0);
+  assert.equal(summary.sent, 0);
+  assert.equal(group.is_open, true);
+});
+
+await test("E2E sim: already-enrolled buyer suppressed at registration and in scheduler", async () => {
+  const checkoutId = "chk_sim_expired_owned";
+  const email = "owner@example.com";
+  const sessions = { [checkoutId]: expiredSession({ checkoutId, product: MASTERCLASS, email, name: "Owner" }) };
+  const sim = recoverySim({ sessions, enrolledEmails: new Set([email]) });
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => normalizeBachsSession(sessions[id]),
+      isEnrolled: async () => true,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(expiredEvent({ checkoutId, email, name: "Owner" }))), rawEvent: null },
+  );
+  assert.equal(result.reason, "already_enrolled");
+  assert.equal(sim.db.t("payment_recovery_groups").length, 0);
+
+  // Scheduler suppression: group exists, buyer enrols before Email 1.
+  const sim2 = recoverySim({ sessions, sendingEnabled: true });
+  await registerBachsExpiredCheckout(
+    {
+      db: sim2.db,
+      recoveryDeps: sim2.deps,
+      verifySession: async (id) => normalizeBachsSession(sessions[id]),
+      isEnrolled: async () => false,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(expiredEvent({ checkoutId, email, name: "Owner" }))), rawEvent: null },
+  );
+  await recoveryEngine.reconcileAttempts(sim2.db, sim2.deps);
+  const group = sim2.db.t("payment_recovery_groups")[0];
+  group.next_message_at = new Date(sim2.clock.now - 1000).toISOString();
+  sim2.deps.isAlreadyPaid = async () => ({ matched: "enrollment" });
+  await recoveryEngine.processDueMessages(sim2.db, sim2.deps);
+  assert.equal(sim2.calls.emails.length, 0);
+  assert.equal(group.is_open, false);
+  assert.equal(group.recovered_via ?? null, null, "already-owned never counts as recovered");
+});
+
+await test("E2E sim: gate ON sends USD letter with Bachs link, no OPay/WP page", async () => {
+  const checkoutId = "chk_sim_expired_send";
+  const email = "yaw@example.com";
+  const sessions = { [checkoutId]: expiredSession({ checkoutId, product: BUNDLE, email, name: "Yaw" }) };
+  const sim = recoverySim({ sessions, sendingEnabled: true });
+  await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => normalizeBachsSession(sessions[id]),
+      isEnrolled: async () => false,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(expiredEvent({ checkoutId, email, name: "Yaw" }))), rawEvent: null },
+  );
+  await recoveryEngine.reconcileAttempts(sim.db, sim.deps);
+  const group = sim.db.t("payment_recovery_groups")[0];
+  assert.equal(group.amount_kobo, 2498);
+  group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+  // hasActiveAttempt guard: attempt is terminal (abandoned) already.
+  await recoveryEngine.processDueMessages(sim.db, sim.deps);
+  assert.equal(sim.calls.emails.length, 1);
+  const html = sim.calls.emails[0].html;
+  assert.match(html, /checkout\.bachs\.io\/pay\/pl_8aba9ed575a9/);
+  assert.match(html, /\$24\.98/);
+  assert.doesNotMatch(html, /OPay|9067285890|complete-your-payment/);
+  assert.equal(formatUsd(1999), "$19.99");
+  const draft = renderUsdRecoveryEmail({
+    step: "final_288h", firstName: "Yaw", productTitle: BUNDLE.title,
+    amountMinor: 2498, paymentUrl: BUNDLE.paymentLinkUrl, optOutUrl: "https://example.com/out",
+  });
+  assert.match(draft.html, /\$24\.98|checkout\.bachs\.io/);
+});
+
+await test("migration 0065: additive provider dimension, recovered_via bachs", async () => {
+  const sql = await read("db/migrations/0065_bachs_intl_recovery.sql");
+  assert.match(sql, /add column if not exists provider text not null default 'paystack'/);
+  assert.match(sql, /recovered_via in \('paystack', 'bank_transfer', 'bachs'\)/);
+  assert.doesNotMatch(sql, /drop table|delete from|truncate|update\s+public\.payment_recovery/i);
+});
+
+await test("USD recovery copy is marked DRAFT and gate defaults OFF", async () => {
+  const tpl = await read("lib/payment-recovery/templates-usd.ts");
+  assert.match(tpl, /DRAFT — PENDING OWNER COPY APPROVAL/);
+  assert.equal(readRecoveryConfig({}).bachsSendingEnabled, false);
+  assert.equal(readRecoveryConfig({ BACHS_RECOVERY_SENDING_ENABLED: "1" }).bachsSendingEnabled, true);
 });
 
 console.log(`\n${passed} Bachs certification checks passed`);

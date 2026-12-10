@@ -10,6 +10,7 @@ import { resolveFinalCertificatePrice } from "@/lib/learn-certificate-pricing";
 import { completePaidCheckout, resolveOrCreateStudentForPurchase } from "@/lib/guest-checkout";
 import { fulfillPurchase } from "@/lib/purchase";
 import { fulfillPaystackExternalCharge } from "@/lib/paystack-external-fulfillment";
+import { fulfilBachsCheckoutById, verifyBachsSession } from "@/lib/payments/bachs-external-server";
 import { pathCertificateOfferable } from "@/lib/content-factory/library-shared";
 import { sendEmail } from "@/lib/email";
 import { siteUrl } from "@/lib/org";
@@ -70,6 +71,33 @@ export async function verifyForRecovery(reference: string, admin: DbClient): Pro
 
 async function isAlreadyPaid(admin: DbClient, group: Group) {
   const email = group.customer_email.toLowerCase();
+  if (group.provider === "bachs") {
+    // Bachs fulfilment/enrolment suppression: a successful Bachs
+    // transaction for this course + buyer, or owning the course via
+    // any gateway, suppresses USD recovery. Association only — never
+    // recorded as a payment of this group.
+    let query = admin
+      .from("transactions")
+      .select("id")
+      .eq("provider", "bachs")
+      .eq("course_id", group.course_id)
+      .eq("status", "success");
+    query = group.student_id
+      ? query.eq("student_id", group.student_id)
+      : query.eq("provider_data->>checkout_email", email);
+    const { data: tx } = await query.limit(1);
+    if ((tx ?? []).length > 0) return { matched: "transaction" as const };
+    const { data: profile } = await admin.from("profiles").select("id").eq("email", email).maybeSingle();
+    const studentId = group.student_id ?? profile?.id ?? null;
+    if (!studentId || !group.course_id) return null;
+    const { data: enrollment } = await admin
+      .from("enrollments")
+      .select("id")
+      .eq("student_id", studentId)
+      .eq("course_id", group.course_id)
+      .maybeSingle();
+    return enrollment ? { matched: "enrollment" as const } : null;
+  }
   const columns: Record<string, string> = {
     course: "course_id",
     offer: "offer_id",
@@ -129,11 +157,32 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     randomToken: (bytes) => crypto.randomBytes(bytes).toString("hex"),
     newReference: () => generateReference(),
     verify: (reference) => verifyForRecovery(reference, client),
+    verifyBachs: async (reference) => {
+      const session = await verifyBachsSession(reference).catch(() => null);
+      if (!session) return { kind: "error", message: "bachs_unreachable" };
+      if (session.paymentStatus === "succeeded" || session.status === "completed") {
+        return {
+          kind: "ok",
+          status: "success",
+          amount: session.baseAmountMinor ?? undefined,
+          currency: session.baseCurrency ?? undefined,
+          gatewayResponse: session.paymentMethod,
+          channel: session.paymentMethod,
+        };
+      }
+      if (session.status === "expired") return { kind: "ok", status: "abandoned", gatewayResponse: "checkout_expired" };
+      if (session.status === "cancelled") return { kind: "ok", status: "failed", gatewayResponse: "checkout_cancelled" };
+      return { kind: "ok", status: "pending" };
+    },
     completePaidCheckout: async (reference) => {
       const r = await completePaidCheckout(reference);
       return r.ok ? { ok: true } : { ok: false, error: "error" in r ? String(r.error) : "fulfilment_failed" };
     },
     completeExternalPayment: async (reference, group) => {
+      if (group.provider === "bachs") {
+        const result = await fulfilBachsCheckoutById(reference, client);
+        return result.ok ? { ok: true } : { ok: false, error: result.reason };
+      }
       const context = (group.product_context ?? {}) as Record<string, unknown>;
       const productKey = typeof context.external_product_key === "string" ? context.external_product_key : "";
       if (!productKey) return { ok: false, error: "External Payment Page product attribution is missing." };

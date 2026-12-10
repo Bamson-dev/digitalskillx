@@ -12,6 +12,11 @@ import { verifyForRecovery } from "@/lib/payment-recovery/server";
 import { completePaidCheckout } from "@/lib/guest-checkout";
 import { fulfillPaystackExternalCharge } from "@/lib/paystack-external-fulfillment";
 import { refulfillPaystackExternalByReference } from "@/lib/paystack-external-refulfill";
+import {
+  fulfilBachsCheckoutById,
+  refulfilBachsExternalByReference,
+  verifyBachsSession,
+} from "@/lib/payments/bachs-external-server";
 import { buildSendPathDeps } from "./send-path";
 import {
   isExternalPurchase,
@@ -130,12 +135,40 @@ export async function buildPurchaseEmailDeps(admin?: DbClient): Promise<{ db: Db
     renderAccessEmail: (tx) => renderAccessEmail(client, tx),
     renderReceiptEmail: (tx) => renderReceiptEmail(client, tx),
     verifyPaystack: async (reference) => {
+      // Provider-aware despite the historical name: Bachs purchases are
+      // verified against the Bachs checkout session, never Paystack.
+      const { data: txRow } = await client
+        .from("transactions")
+        .select("provider, provider_data")
+        .eq("reference", reference)
+        .maybeSingle();
+      if (txRow?.provider === "bachs") {
+        const checkoutId =
+          txRow.provider_data &&
+          typeof txRow.provider_data === "object" &&
+          !Array.isArray(txRow.provider_data) &&
+          typeof (txRow.provider_data as Record<string, unknown>).bachs_checkout_id === "string"
+            ? ((txRow.provider_data as Record<string, unknown>).bachs_checkout_id as string)
+            : reference;
+        const session = await verifyBachsSession(checkoutId).catch(() => null);
+        if (!session) return null;
+        const paid = session.paymentStatus === "succeeded" || session.status === "completed";
+        return {
+          status: paid ? "success" : (session.status ?? "pending"),
+          amount: session.baseAmountMinor ?? undefined,
+          currency: session.baseCurrency ?? undefined,
+        };
+      }
       const outcome = await verifyForRecovery(reference, client);
       if (outcome.kind !== "ok") return null;
       return { status: outcome.status, amount: outcome.amount, currency: outcome.currency };
     },
     repairEnrolment: async (tx) => {
       try {
+        if (tx.provider === "bachs") {
+          const result = await fulfilBachsCheckoutById(tx.reference, client);
+          return result.ok ? { ok: true } : { ok: false, error: result.reason };
+        }
         if (isExternalPurchase(tx)) {
           const result = await fulfillPaystackExternalCharge({ reference: tx.reference, admin: client });
           if (!result.handled) return { ok: false, error: "external_payment_not_recognised" };
@@ -151,6 +184,9 @@ export async function buildPurchaseEmailDeps(admin?: DbClient): Promise<{ db: Db
     },
     refulfilHeld: async (tx) => {
       try {
+        if (tx.provider === "bachs") {
+          return await refulfilBachsExternalByReference(tx.reference, client);
+        }
         const result = await refulfillPaystackExternalByReference(tx.reference);
         return result.ok ? { ok: true } : { ok: false, error: result.error ?? "held_refulfil_failed" };
       } catch (err) {

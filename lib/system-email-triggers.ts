@@ -155,7 +155,22 @@ export async function sendCourseEnrollmentEmail(params: {
 }
 
 /** Paystack Payment Page access email — sent after external checkout enrollment. */
-export async function sendPaystackCourseAccessEmail(params: {
+export async function sendPaystackCourseAccessEmail(
+  params: CourseAccessEmailParams,
+) {
+  return sendCourseAccessEmail("paystack_course_access", params);
+}
+
+/**
+ * Bachs payment-link access email — same letter, tracked under the
+ * bachs_course_access type so the purchase-email monitor stamps the
+ * provider correctly and Paystack-specific actions never fire for it.
+ */
+export async function sendBachsCourseAccessEmail(params: CourseAccessEmailParams) {
+  return sendCourseAccessEmail("bachs_course_access", params);
+}
+
+type CourseAccessEmailParams = {
   email: string;
   firstName: string;
   courseTitle: string;
@@ -167,7 +182,12 @@ export async function sendPaystackCourseAccessEmail(params: {
   /** When set, the send is tracked as a logical purchase email delivery. */
   transactionReference?: string;
   studentId?: string;
-}) {
+};
+
+async function sendCourseAccessEmail(
+  type: "paystack_course_access" | "bachs_course_access",
+  params: CourseAccessEmailParams,
+) {
   const settings = await getPlatformSettingsAdmin();
   const sender = await getEmailSenderConfig();
   let earlyAccess = false;
@@ -198,7 +218,7 @@ export async function sendPaystackCourseAccessEmail(params: {
   });
 
   return sendSystemEmail({
-    type: "paystack_course_access",
+    type,
     to: params.email.trim().toLowerCase(),
     subject: tpl.subject,
     html: tpl.html,

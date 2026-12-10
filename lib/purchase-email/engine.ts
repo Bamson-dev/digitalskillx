@@ -81,6 +81,8 @@ export type TxRow = {
   student_id: string | null;
   course_id: string | null;
   paystack_data: Record<string, unknown> | null;
+  provider?: string | null;
+  provider_data?: Record<string, unknown> | null;
   receipt_email_sent_at: string | null;
   created_at: string;
 };
@@ -173,8 +175,16 @@ function isDuplicateError(error: { code?: string; message?: string } | null | un
 }
 
 function externalMeta(tx: TxRow) {
-  const data = tx.paystack_data && typeof tx.paystack_data === "object" ? tx.paystack_data : {};
+  const raw = tx.provider_data ?? tx.paystack_data;
+  const data = raw && typeof raw === "object" ? raw : {};
   return data as Record<string, unknown>;
+}
+
+/** Access-email logical type for a transaction's provider. */
+export function accessEmailTypeFor(tx: Pick<TxRow, "provider">) {
+  return tx.provider === "bachs"
+    ? ("bachs_course_access" as const)
+    : ("paystack_course_access" as const);
 }
 
 export function isExternalPurchase(tx: TxRow) {
@@ -442,7 +452,7 @@ export async function sendPurchaseEmailTracked(
 async function loadTransaction(db: Db, reference: string): Promise<TxRow | null> {
   const { data } = await db
     .from("transactions")
-    .select("reference, status, amount, currency, student_id, course_id, paystack_data, receipt_email_sent_at, created_at")
+    .select("reference, status, amount, currency, student_id, course_id, paystack_data, provider, provider_data, receipt_email_sent_at, created_at")
     .eq("reference", reference)
     .maybeSingle();
   return (data as TxRow | null) ?? null;
@@ -722,7 +732,7 @@ export async function reconcilePurchaseEmails(
 
   const { data: txData } = await db
     .from("transactions")
-    .select("reference, status, amount, currency, student_id, course_id, paystack_data, receipt_email_sent_at, created_at")
+    .select("reference, status, amount, currency, student_id, course_id, paystack_data, provider, provider_data, receipt_email_sent_at, created_at")
     .eq("status", "success")
     .not("course_id", "is", null)
     .order("created_at", { ascending: false })
@@ -781,7 +791,7 @@ export async function reconcilePurchaseEmails(
 
     // (2a) external purchases: the access email is the buyer's only credential
     // channel. Create + send when no record exists and no send was recorded.
-    if (isExternalPurchase(tx) && !byType.has("paystack_course_access") && !meta.access_email_sent_at) {
+    if (isExternalPurchase(tx) && !byType.has(accessEmailTypeFor(tx)) && !meta.access_email_sent_at) {
       const { data: profile } = await db
         .from("profiles")
         .select("email")
@@ -790,7 +800,7 @@ export async function reconcilePurchaseEmails(
       if (profile?.email) {
         const result = await sendPurchaseEmailTracked(db, deps, {
           transactionReference: tx.reference,
-          emailType: "paystack_course_access",
+          emailType: accessEmailTypeFor(tx),
           recipient: String(profile.email),
           courseId: tx.course_id,
           studentId: tx.student_id,
@@ -819,15 +829,32 @@ export async function reconcilePurchaseEmails(
     }
   }
 
-  // (4) held external payments.
-  const { data: heldData } = await db
+  // (4) held external payments. Paystack held rows carry the marker in
+  // paystack_data; Bachs held rows in provider_data. Both surface here
+  // (admin held list + refulfil attempts) — a held paid buyer is never
+  // invisible.
+  const heldSelect =
+    "reference, status, amount, currency, student_id, course_id, paystack_data, provider, provider_data, receipt_email_sent_at, created_at";
+  const { data: heldPaystack } = await db
     .from("transactions")
-    .select("reference, status, amount, currency, student_id, course_id, paystack_data, receipt_email_sent_at, created_at")
+    .select(heldSelect)
     .eq("status", "pending")
     .in("paystack_data->>fulfillment_status", [...HELD_FULFILLMENT_STATUSES])
     .order("created_at", { ascending: true })
     .limit(opts.heldLimit ?? 25);
-  const held = (heldData ?? []) as TxRow[];
+  const { data: heldBachs } = await db
+    .from("transactions")
+    .select(heldSelect)
+    .eq("status", "pending")
+    .eq("provider", "bachs")
+    .in("provider_data->>fulfillment_status", [...HELD_FULFILLMENT_STATUSES])
+    .order("created_at", { ascending: true })
+    .limit(opts.heldLimit ?? 25);
+  const heldByRef = new Map<string, TxRow>();
+  for (const row of [...((heldPaystack ?? []) as TxRow[]), ...((heldBachs ?? []) as TxRow[])]) {
+    heldByRef.set(row.reference, row);
+  }
+  const held = [...heldByRef.values()];
   summary.heldCount = held.length;
   for (const tx of held) {
     const result = await deps.refulfilHeld(tx);
@@ -932,7 +959,7 @@ export async function resendPurchaseAccessEmail(
 
   let delivery = await ensurePurchaseEmailRecord(db, deps, {
     transactionReference: reference,
-    emailType: "paystack_course_access",
+    emailType: accessEmailTypeFor(tx),
     recipient: String(profile.email),
     courseId: tx.course_id,
     studentId: tx.student_id,
@@ -1103,7 +1130,7 @@ export async function recoverPurchaseAccessWithNewEmail(
 
   let delivery = await ensurePurchaseEmailRecord(db, deps, {
     transactionReference: reference,
-    emailType: "paystack_course_access",
+    emailType: accessEmailTypeFor(tx),
     recipient: oldEmail,
     courseId: tx.course_id,
     studentId: tx.student_id,

@@ -8,6 +8,12 @@ export type MetaPurchaseProduct = {
   key: string;
   title: string;
   expectedAmountNgn: number;
+  /**
+   * Purchase value in MAJOR units of `currency` (e.g. 19.99 USD). When
+   * set it wins over expectedAmountNgn, which remains the NGN catalog
+   * field for the Nigerian funnel.
+   */
+  valueMajor?: number;
   currency: string;
   /** Pixel / dataset for this product. Falls back to the env default. */
   metaPixelId?: string;
@@ -20,6 +26,14 @@ export type MetaPurchaseContext = {
   customerEmail: string;
   /** Customer phone from the Paystack payload, when Paystack returns one. */
   customerPhone?: string | null;
+  /** Buyer name for Advanced Matching fn/ln hashes, when verified. */
+  customerName?: string | null;
+  /**
+   * Apply Nigerian local-format rules to the phone. Default true (the
+   * Paystack funnel); international (Bachs) purchases pass false so a
+   * Ghanaian/Kenyan number is never force-prefixed with 234.
+   */
+  assumeNigerianPhone?: boolean;
   product: MetaPurchaseProduct;
   /** Customer IP from the verified Paystack transaction, when Paystack returns one. */
   clientIpAddress?: string | null;
@@ -76,18 +90,37 @@ export function sha256HexEmail(email: string): string {
  * 0-leading 11-digit number or a bare 10-digit number gets the 234 country
  * code. Anything that does not end up 7–15 digits is dropped, never guessed.
  */
-export function normalizePhoneDigits(raw?: string | null): string | undefined {
+export function normalizePhoneDigits(
+  raw?: string | null,
+  opts?: { assumeNigerian?: boolean },
+): string | undefined {
   if (!raw) return undefined;
+  const assumeNigerian = opts?.assumeNigerian !== false;
   let digits = raw.replace(/\D/g, "");
   if (digits.startsWith("00")) digits = digits.slice(2);
-  if (digits.length === 11 && digits.startsWith("0")) digits = `234${digits.slice(1)}`;
-  else if (digits.length === 10) digits = `234${digits}`;
+  if (assumeNigerian) {
+    // Plausibly-Nigerian local formats only: 0-leading 11-digit, or a
+    // bare 10-digit subscriber number. Numbers already carrying a
+    // country code (234..., 233..., 254...) pass through untouched.
+    if (digits.length === 11 && digits.startsWith("0")) digits = `234${digits.slice(1)}`;
+    else if (digits.length === 10 && !digits.startsWith("0")) digits = `234${digits}`;
+  } else if (digits.length === 11 && digits.startsWith("0")) {
+    // 11-digit 0-leading is a Nigerian local format in every market we
+    // sell to (GH/KE locals are 10 digits); still safe to normalise.
+    digits = `234${digits.slice(1)}`;
+  }
+  // A remaining 0-leading number has no country code we can trust —
+  // drop it rather than guess one.
+  if (digits.startsWith("0")) return undefined;
   if (digits.length < 7 || digits.length > 15) return undefined;
   return digits;
 }
 
-export function sha256HexPhone(raw?: string | null): string | undefined {
-  const digits = normalizePhoneDigits(raw);
+export function sha256HexPhone(
+  raw?: string | null,
+  opts?: { assumeNigerian?: boolean },
+): string | undefined {
+  const digits = normalizePhoneDigits(raw, opts);
   if (!digits) return undefined;
   return createHash("sha256").update(digits).digest("hex");
 }
@@ -123,8 +156,15 @@ export function buildMetaPurchaseEvent(
   const userData: Record<string, unknown> = {
     em: [sha256HexEmail(ctx.customerEmail)],
   };
-  const phoneHash = sha256HexPhone(ctx.customerPhone);
+  const phoneHash = sha256HexPhone(ctx.customerPhone, {
+    assumeNigerian: ctx.assumeNigerianPhone,
+  });
   if (phoneHash) userData.ph = [phoneHash];
+  const nameParts = (ctx.customerName ?? "").trim().split(/\s+/).filter(Boolean);
+  if (nameParts.length > 0) {
+    userData.fn = [sha256HexName(nameParts[0])];
+    if (nameParts.length > 1) userData.ln = [sha256HexName(nameParts.slice(1).join(" "))];
+  }
   // Meta wants IP and user agent in clear text, never hashed.
   const ip = normalizeClientIp(ctx.clientIpAddress);
   if (ip) userData.client_ip_address = ip;
@@ -138,7 +178,7 @@ export function buildMetaPurchaseEvent(
     action_source: "website",
     user_data: userData,
     custom_data: {
-      value: ctx.product.expectedAmountNgn,
+      value: ctx.product.valueMajor ?? ctx.product.expectedAmountNgn,
       currency: ctx.product.currency,
       content_name: ctx.product.title,
       content_ids: [ctx.product.key],

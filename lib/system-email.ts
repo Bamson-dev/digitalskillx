@@ -12,6 +12,7 @@ export type SystemEmailType =
   | "progress_milestone"
   | "course_enrollment"
   | "paystack_course_access"
+  | "bachs_course_access"
   | "checkout_abandon_reminder";
 
 export type SendSystemEmailParams = {
@@ -41,6 +42,7 @@ export type SendSystemEmailParams = {
 
 const PURCHASE_TRACKED_TYPES: ReadonlySet<SystemEmailType> = new Set([
   "paystack_course_access",
+  "bachs_course_access",
   "payment_receipt",
   // Certificate issuance emails are tracked under the stable key
   // `cert:<certificate_id>` (see lib/purchase-email/engine.ts).
@@ -80,6 +82,8 @@ export async function sendSystemEmail(params: SendSystemEmailParams) {
         transactionReference: params.purchase.transactionReference,
         emailType: params.type as
           | "paystack_course_access"
+          | "bachs_course_access"
+  | "bachs_course_access"
           | "payment_receipt"
           | "course_completion_certificate",
         recipient: params.to,

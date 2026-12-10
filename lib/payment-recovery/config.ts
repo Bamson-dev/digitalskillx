@@ -81,6 +81,15 @@ export type RecoveryConfig = {
   /** Stop verifying attempts older than this. */
   verifyMaxAgeMs: number;
   batchLimit: number;
+  /**
+   * USD (Bachs) recovery SENDING gate. Default OFF: checkout.expired
+   * ingestion, verification, suppression and scheduling run, but no USD
+   * recovery email sends until the owner approves the draft USD copy
+   * (lib/payment-recovery/templates-usd.ts) and sets
+   * BACHS_RECOVERY_SENDING_ENABLED=1. The Nigerian sequence is
+   * unaffected by this flag.
+   */
+  bachsSendingEnabled: boolean;
 };
 
 function num(env: Record<string, string | undefined>, key: string, fallback: number) {
@@ -169,6 +178,7 @@ export function readRecoveryConfig(
     verifyIntervalMs: num(env, "PAYMENT_RECOVERY_VERIFY_INTERVAL_MINUTES", 5) * MIN,
     verifyMaxAgeMs: 7 * 24 * HOUR,
     batchLimit: Math.min(Math.max(num(env, "PAYMENT_RECOVERY_BATCH_LIMIT", 40), 1), 200),
+    bachsSendingEnabled: flag(env, "BACHS_RECOVERY_SENDING_ENABLED", false),
   };
 }
 
