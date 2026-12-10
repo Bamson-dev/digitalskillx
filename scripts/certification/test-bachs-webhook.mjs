@@ -1455,4 +1455,155 @@ await test("webhook handler alerts on bad signature and held payment", async () 
   assert.equal(alerts[1].reference, "chk_sim_alert_held");
 });
 
+/* ---- checkout.expired REAL payload shape (sandbox capture 2026-12-10) ----
+ * Event evt_6b83562dbbf0f83dddd10c8c74b54cbd. Unlike the docs shape used
+ * above, the real event carries customer_details{email,name} AND
+ * metadata{payment_link_id, from_payment_link:true}, charge null,
+ * payment_status null, amount "19.99" USD. Regression cases (a)/(b)/(c)
+ * mirror the offline simulation recorded in
+ * BACHS-SANDBOX-PROOF-2026-12-10.md. */
+function realExpiredEvent({ paymentLinkId }) {
+  return {
+    id: "evt_6b83562dbbf0f83dddd10c8c74b54cbd",
+    type: "checkout.expired",
+    created_at: "2026-12-10T12:25:38.067015+00:00",
+    organization_id: "acct_sandbox",
+    data: {
+      checkout_id: "chk_gDUgAQp7ozs4S4kw",
+      status: "expired",
+      mode: "payment",
+      payment_status: null,
+      amount: "19.99",
+      subtotal: "19.99",
+      currency: "USD",
+      reference: null,
+      customer: {
+        customer_id: "cust_sandbox",
+        email: "bachs-sandbox-test@example.com",
+        name: "Sandbox Test",
+        phone_number: null,
+      },
+      customer_details: { email: "bachs-sandbox-test@example.com", name: "Sandbox Test" },
+      charge: null,
+      success_url: "https://aimoneycode.com.ng/ai-ad-agency-intl/",
+      metadata: { payment_link_id: paymentLinkId, from_payment_link: true },
+      expires_at: "2026-12-10T12:25:38.067015+00:00",
+      created_at: "2026-12-10T11:25:38.067015+00:00",
+    },
+  };
+}
+
+await test("real expired shape: parser extracts link id, customer_details, amount", () => {
+  const ev = parseBachsEvent(JSON.stringify(realExpiredEvent({ paymentLinkId: "pl_caff5202e7bd" })));
+  assert.equal(ev.kind, "expired");
+  assert.equal(ev.checkoutId, "chk_gDUgAQp7ozs4S4kw");
+  assert.equal(ev.paymentLinkId, "pl_caff5202e7bd");
+  assert.equal(ev.customerEmail, "bachs-sandbox-test@example.com");
+  assert.equal(ev.customerName, "Sandbox Test");
+  assert.equal(ev.amountMinor, 1999);
+  assert.equal(ev.currency, "USD");
+  assert.equal(ev.status, "expired");
+  assert.equal(ev.paymentStatus, null);
+});
+
+await test("real expired shape (a): sandbox link is unknown_product, no group, no email", async () => {
+  const raw = realExpiredEvent({ paymentLinkId: "pl_caff5202e7bd" });
+  const checkoutId = raw.data.checkout_id;
+  // Verified session carries the SANDBOX product/link ids, as in the
+  // capture: identification must fail closed, not guess.
+  const sandboxSession = expiredSession({
+    checkoutId,
+    product: MASTERCLASS,
+    email: "bachs-sandbox-test@example.com",
+    name: "Sandbox Test",
+  });
+  sandboxSession.products = [
+    { ...sandboxSession.products[0], product_id: "prod_0679acc9055a497b8d1e" },
+  ];
+  sandboxSession.metadata = { payment_link_id: "pl_caff5202e7bd", from_payment_link: true };
+  const sessions = { [checkoutId]: sandboxSession };
+  const sim = recoverySim({ sessions });
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => (sessions[id] ? normalizeBachsSession(sessions[id]) : null),
+      isEnrolled: async () => false,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(raw)), rawEvent: raw },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, "unknown_product");
+  assert.equal(sim.db.t("payment_recovery_groups").length, 0);
+  assert.equal(sim.calls.emails.length, 0);
+});
+
+await test("real expired shape (b): live Masterclass link registers USD group, Bachs-only verify", async () => {
+  const raw = realExpiredEvent({ paymentLinkId: MASTERCLASS.paymentLinkId });
+  const checkoutId = raw.data.checkout_id;
+  const sessions = {
+    [checkoutId]: expiredSession({
+      checkoutId,
+      product: MASTERCLASS,
+      email: "bachs-sandbox-test@example.com",
+      name: "Sandbox Test",
+    }),
+  };
+  const sim = recoverySim({ sessions });
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => (sessions[id] ? normalizeBachsSession(sessions[id]) : null),
+      isEnrolled: async () => false,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(raw)), rawEvent: raw },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, "registered");
+  const group = sim.db.t("payment_recovery_groups")[0];
+  assert.equal(group.provider, "bachs");
+  assert.equal(group.currency, "USD");
+  assert.equal(group.amount_kobo, 1999);
+  assert.equal(group.product_id, "bachs:ai_ads_masterclass");
+  assert.equal(group.product_context.payment_link_url, "https://checkout.bachs.io/pay/pl_bf594131feb6");
+  await recoveryEngine.reconcileAttempts(sim.db, sim.deps);
+  assert.deepEqual(sim.calls.verifyBachs, [checkoutId]);
+  assert.deepEqual(sim.calls.verifyPaystack, [], "Paystack verify never called for Bachs group");
+  assert.equal(group.payment_status, "abandoned");
+  assert.equal(group.recovery_status, "scheduled");
+});
+
+await test("real expired shape (c): already-enrolled buyer suppressed, no group, no email", async () => {
+  const raw = realExpiredEvent({ paymentLinkId: MASTERCLASS.paymentLinkId });
+  const checkoutId = raw.data.checkout_id;
+  const sessions = {
+    [checkoutId]: expiredSession({
+      checkoutId,
+      product: MASTERCLASS,
+      email: "bachs-sandbox-test@example.com",
+      name: "Sandbox Test",
+    }),
+  };
+  const sim = recoverySim({ sessions, sendingEnabled: true });
+  const result = await registerBachsExpiredCheckout(
+    {
+      db: sim.db,
+      recoveryDeps: sim.deps,
+      verifySession: async (id) => normalizeBachsSession(sessions[id]),
+      isEnrolled: async () => true,
+      isCheckoutPaid: async () => false,
+      log: () => {},
+    },
+    { event: parseBachsEvent(JSON.stringify(raw)), rawEvent: raw },
+  );
+  assert.equal(result.reason, "already_enrolled");
+  assert.equal(sim.db.t("payment_recovery_groups").length, 0);
+  assert.equal(sim.calls.emails.length, 0);
+});
+
 console.log(`\n${passed} Bachs certification checks passed`);
