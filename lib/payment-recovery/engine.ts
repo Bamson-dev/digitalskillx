@@ -24,6 +24,7 @@ import {
   type VerifyOutcome,
 } from "./status";
 import { firstNameFrom, renderRecoveryEmail, type RecoveryStep } from "./templates";
+import { renderUsdRecoveryEmail } from "./templates-usd";
 
 export type Db = { from(table: string): any };
 
@@ -40,6 +41,8 @@ export type Group = {
   product_title: string;
   amount_kobo: number;
   currency: string;
+  /** 'paystack' (default, NGN) or 'bachs' (USD payment links). */
+  provider?: string;
   payment_status: string;
   recovery_status: string;
   is_open: boolean;
@@ -62,6 +65,7 @@ export type Attempt = {
   id: string;
   group_id: string;
   reference: string;
+  provider?: string;
   source: string;
   status: string;
   amount_kobo: number;
@@ -83,6 +87,12 @@ export type RecoveryDeps = {
   randomToken: (bytes: number) => string;
   newReference: () => string;
   verify: (reference: string) => Promise<VerifyOutcome>;
+  /**
+   * Bachs groups are verified ONLY through this (checkout-session API),
+   * never through Paystack. When absent, Bachs attempts stay pending —
+   * they are never verified against the wrong gateway.
+   */
+  verifyBachs?: (reference: string, group: Group) => Promise<VerifyOutcome>;
   /** Existing successful-payment flow (lib/guest-checkout completePaidCheckout). Idempotent. */
   completePaidCheckout: (reference: string) => Promise<{ ok: boolean; error?: string }>;
   /** Fulfil a verified external Paystack Payment Page success using stored catalog attribution. */
@@ -176,6 +186,7 @@ export async function registerCheckoutAttempt(
     amountKobo: number;
     currency?: string;
     source?: "checkout" | "retry" | "historical" | "payment_page";
+    provider?: "paystack" | "bachs";
     groupId?: string;
   },
 ): Promise<{ ok: boolean; groupId?: string; reason?: string }> {
@@ -245,6 +256,9 @@ export async function registerCheckoutAttempt(
           product_title: input.productTitle,
           amount_kobo: input.amountKobo,
           currency: input.currency ?? "NGN",
+          // Only Bachs rows name the provider explicitly; Paystack inserts
+          // stay byte-identical and take the column default ('paystack').
+          ...(input.provider === "bachs" ? { provider: "bachs" } : {}),
           payment_status: "awaiting_payment",
           source: input.source === "historical" ? "historical" : input.source === "payment_page" ? "payment_page" : "checkout",
           bank_reference: generateBankReference(deps.randomToken),
@@ -296,6 +310,7 @@ export async function registerCheckoutAttempt(
   const firstVerify = now + Math.min(deps.config.failedDelayMs, deps.config.abandonedDelayMs, 10 * 60_000);
   const attempt = await db.from("payment_recovery_attempts").insert({
     group_id: group.id,
+    ...(input.provider === "bachs" ? { provider: "bachs" } : {}),
     reference: input.reference,
     source: input.source ?? "checkout",
     status: "awaiting_payment",
@@ -333,14 +348,14 @@ export async function markGroupPaid(
   db: Db,
   deps: RecoveryDeps,
   groupId: string,
-  params: { via: "paystack" | "bank_transfer"; reference: string | null; amountKobo: number; actorId?: string | null },
+  params: { via: "paystack" | "bank_transfer" | "bachs"; reference: string | null; amountKobo: number; actorId?: string | null },
 ) {
   // A Paystack payment is only ever recorded against the verified transaction
   // reference that proves it. An association match (the customer already owns
   // the product) is not a payment of this group: close those groups with
   // markGroupAlreadyOwned instead, so no path can fabricate a payment record.
-  if (params.via === "paystack" && !params.reference) {
-    throw new Error("markGroupPaid: a Paystack payment cannot be recorded without its transaction reference");
+  if (params.via !== "bank_transfer" && !params.reference) {
+    throw new Error(`markGroupPaid: a ${params.via} payment cannot be recorded without its transaction reference`);
   }
   const now = deps.now();
   const group = await loadGroup(db, groupId);
@@ -357,7 +372,7 @@ export async function markGroupPaid(
       recovered_reference: params.reference,
       recovered_amount_kobo: params.amountKobo,
       recovered_after_step: recovered ? group.last_email_step : null,
-      payment_method: params.via === "bank_transfer" ? "bank_transfer" : "paystack",
+      payment_method: params.via,
       next_message_at: null,
       closed_at: iso(now),
       updated_at: iso(now),
@@ -484,7 +499,10 @@ export async function markGroupDuplicate(
 }
 
 function groupIdentityKey(g: Group) {
-  return `${g.customer_email.toLowerCase()}|${g.course_id ?? g.product_id}`;
+  // Provider is part of the identity: an NGN Paystack group and a USD
+  // Bachs group for the same email + course are different orders and
+  // must never dedupe into each other.
+  return `${g.customer_email.toLowerCase()}|${g.provider ?? "paystack"}|${g.course_id ?? g.product_id}`;
 }
 
 /**
@@ -566,7 +584,7 @@ export async function markPaidByReference(
 ) {
   const { data: attempt } = await db
     .from("payment_recovery_attempts")
-    .select("id, group_id, amount_kobo")
+    .select("id, group_id, amount_kobo, provider")
     .eq("reference", reference)
     .maybeSingle();
   if (attempt) {
@@ -575,7 +593,7 @@ export async function markPaidByReference(
       .update({ status: "successful", paystack_status: "success", updated_at: iso(deps.now()) })
       .eq("id", attempt.id);
     return markGroupPaid(db, deps, attempt.group_id, {
-      via: "paystack",
+      via: attempt.provider === "bachs" ? "bachs" : "paystack",
       reference,
       amountKobo: attempt.amount_kobo,
     });
@@ -657,7 +675,12 @@ export async function reconcileAttempts(db: Db, deps: RecoveryDeps, limit?: numb
       continue;
     }
 
-    const outcome = await deps.verify(attempt.reference);
+    const isBachs = group.provider === "bachs" || attempt.provider === "bachs";
+    const outcome = isBachs
+      ? deps.verifyBachs
+        ? await deps.verifyBachs(attempt.reference, group)
+        : { kind: "error" as const, message: "bachs_verification_unavailable" }
+      : await deps.verify(attempt.reference);
     const base = {
       verify_count: attempt.verify_count + 1,
       last_verified_at: iso(now),
@@ -676,12 +699,12 @@ export async function reconcileAttempts(db: Db, deps: RecoveryDeps, limit?: numb
     });
 
     if (c.next === "successful") {
-      const done = attempt.source === "payment_page" && deps.completeExternalPayment
+      const done = (isBachs || attempt.source === "payment_page") && deps.completeExternalPayment
         ? await deps.completeExternalPayment(attempt.reference, group)
         : await deps.completePaidCheckout(attempt.reference);
       if (done.ok) {
         await db.from("payment_recovery_attempts").update({ ...base, status: "successful" }).eq("id", attempt.id);
-        await markGroupPaid(db, deps, group.id, { via: "paystack", reference: attempt.reference, amountKobo: attempt.amount_kobo });
+        await markGroupPaid(db, deps, group.id, { via: isBachs ? "bachs" : "paystack", reference: attempt.reference, amountKobo: attempt.amount_kobo });
         summary.successful += 1;
       } else {
         // Paid but fulfilment did not finish: keep checking, never email.
@@ -855,7 +878,19 @@ async function deliver(
   if (!claim) return "skipped";
 
   const links = recoveryLinks(deps.siteUrl, group.retry_token);
-  const email = renderRecoveryEmail({
+  const email = group.provider === "bachs"
+    ? renderUsdRecoveryEmail({
+        step,
+        firstName: firstNameFrom(group.customer_name),
+        productTitle: group.product_title,
+        amountMinor: group.amount_kobo,
+        paymentUrl:
+          typeof group.product_context?.payment_link_url === "string"
+            ? group.product_context.payment_link_url
+            : "",
+        optOutUrl: links.optOutUrl,
+      })
+    : renderRecoveryEmail({
     step,
     firstName: firstNameFrom(group.customer_name),
     productTitle: group.product_title,
@@ -864,8 +899,8 @@ async function deliver(
     paymentUrl: RECOVERY_PAYMENT_PAGE_URL,
     optOutUrl: links.optOutUrl,
     reason: group.failed_at ? "failed" : "abandoned",
-    productSummary: await loadProductSummary(db, group.course_id),
-  });
+        productSummary: await loadProductSummary(db, group.course_id),
+      });
   const result = await deps.sendEmail({
     to: group.customer_email,
     subject: email.subject,
@@ -937,7 +972,7 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
     const success = await hasSuccessfulAttempt(db, group.id);
     if (success) {
       await markGroupPaid(db, deps, group.id, {
-        via: "paystack",
+        via: group.provider === "bachs" ? "bachs" : "paystack",
         reference: success.reference,
         amountKobo: success.amount_kobo,
       });
@@ -960,6 +995,16 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
     if (isExcludedRecoveryEmail(group.customer_email)) {
       await markGroupTestAddress(db, deps, group.id);
       summary.closedTestAddress += 1;
+      continue;
+    }
+
+    // USD (Bachs) sending gate: ingestion/suppression/scheduling run,
+    // but no USD recovery email sends until the owner approves the
+    // draft copy and flips BACHS_RECOVERY_SENDING_ENABLED. Paid and
+    // already-owned groups above still close while the gate is off.
+    if (group.provider === "bachs" && !deps.config.bachsSendingEnabled) {
+      await updateGroup(db, group.id, { next_message_at: iso(now + 24 * 3_600_000) }, now);
+      summary.postponed += 1;
       continue;
     }
 
@@ -1038,6 +1083,16 @@ export async function createRetryCheckout(db: Db, deps: RecoveryDeps, token: str
   if (owned) {
     await markGroupAlreadyOwned(db, deps, group.id, { matched: owned.matched });
     return { kind: "already_paid", courseId: group.course_id };
+  }
+  if (group.provider === "bachs") {
+    // USD retry target is the Bachs payment link itself — never the
+    // NGN catalog/Paystack path.
+    const url = group.product_context?.payment_link_url;
+    if (typeof url === "string" && url.startsWith("https://checkout.bachs.io/")) {
+      await event(db, group.id, "retry_started", { provider: "bachs" });
+      return { kind: "redirect", url };
+    }
+    return { kind: "error", code: "unavailable" };
   }
   const product = await deps.loadProduct(group);
   if (!product || !product.available || !Number.isInteger(product.priceKobo) || !(product.priceKobo > 0)) {
@@ -1278,6 +1333,9 @@ export async function sendManualRecoveryEmail(db: Db, deps: RecoveryDeps, groupI
   const now = deps.now();
   const group = await loadGroup(db, groupId);
   if (!group || !group.is_open || PAID_STATUSES.has(group.payment_status)) return { ok: false, error: "Order is not open." };
+  if (group.provider === "bachs" && !deps.config.bachsSendingEnabled) {
+    return { ok: false, error: "USD recovery sending is gated off pending copy approval (BACHS_RECOVERY_SENDING_ENABLED)." };
+  }
   if (!["failed", "abandoned"].includes(group.payment_status)) {
     return { ok: false, error: "Only failed or abandoned orders can receive a recovery email." };
   }

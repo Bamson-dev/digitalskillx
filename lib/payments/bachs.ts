@@ -1,25 +1,37 @@
 import "server-only";
 import { bachsApiBaseUrl, getBachsSecretKey } from "@/lib/env-bachs";
+import { runtimeEnv } from "@/lib/runtime-env";
 import {
-  BACHS_USD_CURRENCY_OPTIONS,
-  bachsMajorToMinor,
-  bachsMinorToMajor,
+  bachsMinorToAmountString,
+  bachsUsdPaymentMethodTypes,
+  extractBachsIdentity,
   mapBachsStatus,
+  parseBachsAmountMinor,
 } from "@/lib/payments/bachs-core";
 import type { VerifiedPayment } from "@/lib/payments/types";
 import type { VerifiedTransaction } from "@/lib/paystack";
 
 /**
- * Bachs API client (docs.bachs.io, verified 2026-12-07).
+ * Bachs API client (docs.bachs.io, verified 2026-12-07; shapes
+ * re-verified 2026-12-10 for the international payment-link funnel).
  *
  * - Base URL: BACHS_API_BASE_URL (default https://api.bachs.io; sandbox
  *   https://sandbox-api.bachs.io). Auth: Bearer secret key.
- * - Create checkout: POST /v1/checkout-sessions → { id: "chk_...", url }.
- * - Verify: GET /v1/checkout-sessions/{id}, GET /v1/payments/{payment_id}.
+ * - Create checkout: POST /v1/checkout-sessions. Raw-amount sessions use
+ *   `pricing: { currency, amount }` with amount a decimal STRING in
+ *   major units; corridors are restricted via `payment_method_types`
+ *   (USD_CARD, MOMO_GHS, ...). `pricing.currency_options` is a different
+ *   feature (fixed local prices as a currency→amount map) and is not
+ *   sent. Adaptive pricing is an account toggle, not a session field.
+ * - Verify: GET /v1/checkout-sessions/{id} is the documented source of
+ *   truth — top-level amount/currency are the BASE (price) values,
+ *   `billing_currency` is what the buyer selected, `products[]` carries
+ *   product identity, `customer_details` the buyer-supplied identity,
+ *   and `charge` the collected payment. GET /v1/payments/{id} exists
+ *   but its full field list is not documented; it is only a fallback.
  *
- * Amounts cross the API boundary in MAJOR units (see the MUST-VERIFY note
- * in lib/payments/bachs-core.ts); everything inside DigitalSkillX is minor
- * units (cents for USD).
+ * Amounts cross the API boundary as decimal strings in MAJOR units;
+ * everything inside DigitalSkillX is minor units (cents for USD).
  *
  * Bachs is the USD gateway ONLY (Paystack owns NGN). Every checkout
  * session created here is USD, priced from the course's stored `price_usd`
@@ -28,26 +40,34 @@ import type { VerifiedTransaction } from "@/lib/paystack";
 
 const BACHS_TIMEOUT_MS = 15_000;
 
-type BachsCheckoutSession = {
-  id: string;
+export type BachsCheckoutSession = {
+  checkout_id?: string;
+  id?: string;
   url?: string;
   status?: string;
-  reference?: string;
-  payment_methods?: string[];
-  pricing?: { currency?: string; amount?: number };
-  customer?: { name?: string; email?: string };
+  payment_status?: string | null;
+  reference?: string | null;
+  amount?: string | number;
+  currency?: string | null;
+  billing_currency?: string | null;
+  payment_method?: string | null;
+  products?: Array<Record<string, unknown>> | null;
+  customer?: { id?: string; customer_id?: string; email?: string; name?: string; phone_number?: string | null } | null;
+  customer_details?: { email?: string; name?: string } | null;
+  charge?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
   [key: string]: unknown;
 };
 
-type BachsPayment = {
-  id: string;
+export type BachsPayment = {
+  id?: string;
+  payment_id?: string;
   status?: string;
-  amount?: number;
+  amount?: string | number;
   currency?: string;
-  payment_method?: string;
   reference?: string;
   checkout_id?: string;
-  customer?: { name?: string; email?: string };
+  customer?: { name?: string; email?: string } | null;
   [key: string]: unknown;
 };
 
@@ -90,7 +110,6 @@ export async function createBachsCheckoutSession(params: {
   successUrl: string;
   cancelUrl: string;
 }): Promise<{ id: string; url: string }> {
-  const amountMajor = bachsMinorToMajor(params.amountMinor);
   const session = await bachsFetch<BachsCheckoutSession>("/v1/checkout-sessions", {
     method: "POST",
     body: JSON.stringify({
@@ -98,28 +117,25 @@ export async function createBachsCheckoutSession(params: {
       customer: { name: params.customerName, email: params.customerEmail },
       pricing: {
         currency: params.currency,
-        amount: amountMajor,
-        // USD checkouts are offered over the dollar-card corridor
-        // (docs.bachs.io checkout-session currency_options).
-        currency_options: [...BACHS_USD_CURRENCY_OPTIONS],
+        amount: bachsMinorToAmountString(params.amountMinor),
       },
-      line_items: [
-        {
-          name: params.courseTitle,
-          description: params.courseTitle,
-          amount: amountMajor,
-          currency: params.currency,
-          quantity: 1,
-        },
-      ],
+      // USD card + Mobile Money corridors (docs.bachs.io). Overridable
+      // via BACHS_PAYMENT_METHOD_TYPES. Restriction only — never adds a
+      // corridor the account is not enabled for.
+      payment_method_types: bachsUsdPaymentMethodTypes({
+        BACHS_PAYMENT_METHOD_TYPES:
+          runtimeEnv("BACHS_PAYMENT_METHOD_TYPES") ?? process.env.BACHS_PAYMENT_METHOD_TYPES,
+      }),
+      metadata: { course_title: params.courseTitle },
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
     }),
   });
-  if (!session.id || !session.url) {
+  const id = session.checkout_id ?? session.id;
+  if (!id || !session.url) {
     throw new Error("Bachs did not return a checkout URL.");
   }
-  return { id: session.id, url: session.url };
+  return { id, url: session.url };
 }
 
 export async function getBachsCheckoutSession(
@@ -144,60 +160,74 @@ export async function getBachsPayment(paymentId: string): Promise<BachsPayment |
 
 /**
  * Server-side verification for one of our transactions. Never trusts the
- * browser redirect: re-reads the checkout session (and the payment, when its
- * id is known) from Bachs and checks the session carries OUR reference.
- * Returns a VerifiedPayment in minor units, or null when Bachs cannot be
- * reached / the session does not exist.
+ * browser redirect: re-reads the checkout session (and the payment, when
+ * its id is known) from Bachs and checks the session carries OUR
+ * reference. Returns a VerifiedPayment in minor units, or null when
+ * Bachs cannot be reached / the session does not exist.
+ *
+ * Money truth is the session's BASE amount/currency (documented), so an
+ * adaptive-pricing payment collected in GHS/KES still verifies as the
+ * USD price we charged. The payment object is only a fallback.
  */
 export async function verifyBachsPayment(params: {
   reference: string;
   checkoutId: string | null;
   paymentId?: string | null;
 }): Promise<VerifiedPayment | null> {
-  let payment: BachsPayment | null = null;
-  if (params.paymentId) {
-    payment = await getBachsPayment(params.paymentId);
-    if (payment && payment.reference && payment.reference !== params.reference) {
-      return null;
-    }
-  }
-
   let session: BachsCheckoutSession | null = null;
-  const sessionId = params.checkoutId ?? payment?.checkout_id ?? null;
-  if (sessionId) {
-    session = await getBachsCheckoutSession(sessionId);
+  if (params.checkoutId) {
+    session = await getBachsCheckoutSession(params.checkoutId);
     if (session && session.reference && session.reference !== params.reference) {
       return null;
     }
   }
 
+  let payment: BachsPayment | null = null;
+  if (!session && params.paymentId) {
+    payment = await getBachsPayment(params.paymentId);
+    if (payment && payment.reference && payment.reference !== params.reference) {
+      return null;
+    }
+    const sessionId = payment?.checkout_id ?? null;
+    if (sessionId) {
+      session = await getBachsCheckoutSession(sessionId);
+      if (session && session.reference && session.reference !== params.reference) {
+        return null;
+      }
+    }
+  }
+
   if (!payment && !session) return null;
 
-  // Prefer the payment record for money truth; fall back to the session.
-  const status = mapBachsStatus(payment?.status ?? session?.status);
-  const amountMajor =
-    typeof payment?.amount === "number"
-      ? payment.amount
-      : typeof session?.pricing?.amount === "number"
-        ? session.pricing.amount
-        : NaN;
-  if (!Number.isFinite(amountMajor)) return null;
+  const sessionIdentity = session
+    ? extractBachsIdentity(session as Record<string, unknown>)
+    : null;
+  const status = mapBachsStatus(
+    session?.payment_status === "succeeded"
+      ? "succeeded"
+      : (session?.status ?? payment?.status),
+  );
+  const amountMinor =
+    sessionIdentity?.amountMinor ?? parseBachsAmountMinor(payment?.amount);
+  if (amountMinor === null) return null;
 
   return {
     provider: "bachs",
     reference: params.reference,
     status,
-    amountMinor: bachsMajorToMinor(amountMajor),
+    amountMinor,
     // No currency fallback: a verification that cannot state its currency
     // must never match a transaction (fulfilment requires currency "USD"
     // and the exact recorded amount — see completePaidCheckout).
-    currency: String(payment?.currency ?? session?.pricing?.currency ?? "").toUpperCase(),
+    currency: String(sessionIdentity?.currency ?? payment?.currency ?? "").toUpperCase(),
     customerEmail:
-      payment?.customer?.email?.trim().toLowerCase() ||
-      session?.customer?.email?.trim().toLowerCase() ||
+      sessionIdentity?.customerEmail ??
+      payment?.customer?.email?.trim().toLowerCase() ??
       null,
-    customerName: payment?.customer?.name?.trim() || session?.customer?.name?.trim() || null,
-    providerObjectId: payment?.id ?? session?.id ?? null,
+    customerName:
+      sessionIdentity?.customerName ?? payment?.customer?.name?.trim() ?? null,
+    providerObjectId:
+      sessionIdentity?.paymentId ?? payment?.payment_id ?? payment?.id ?? session?.checkout_id ?? session?.id ?? null,
   };
 }
 

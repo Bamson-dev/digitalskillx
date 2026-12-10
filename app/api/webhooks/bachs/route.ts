@@ -3,31 +3,34 @@ import * as Sentry from "@sentry/nextjs";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { getBachsWebhookSecret } from "@/lib/env-bachs";
+import { handleBachsWebhook } from "@/lib/payments/bachs-webhook-handler";
 import {
-  bachsEventAlreadySeen,
-  parseBachsEvent,
-  verifyBachsWebhookSignature,
-} from "@/lib/payments/bachs-core";
+  fulfilBachsExternalEvent,
+  verifyBachsSession,
+} from "@/lib/payments/bachs-external-server";
 import { completePaidCheckout } from "@/lib/guest-checkout";
 import { trackNativeCoursePurchase } from "@/lib/native-purchase-tracking";
+import { registerBachsExpiredCheckout } from "@/lib/payment-recovery/bachs-expired";
+import { buildRecoveryDeps } from "@/lib/payment-recovery/server";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import { secureLog } from "@/lib/secure-log";
-import type { Json } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
  * Bachs webhook endpoint — registered in the Bachs dashboard as
- * https://www.digitalskillx.com/api/webhooks/bachs (a distinct endpoint on
- * digitalskillx.com; it is NOT routed through any third-party backend).
+ * https://www.digitalskillx.com/api/webhooks/bachs ("silver-harbor").
  *
- * Events: checkout.completed, collection.succeeded (fulfilment);
- * everything else is acknowledged and ignored. Delivery is at-least-once:
- * event ids are recorded on the transaction and duplicates are acked
- * without re-fulfilling; the shared fulfilment core is itself idempotent.
- * Fulfilment NEVER trusts the webhook payload's amount — completePaidCheckout
- * re-verifies with the Bachs API server-side before enrolling.
+ * Events: checkout.completed + collection.succeeded (fulfilment),
+ * checkout.expired (USD payment-recovery registration; subscribe in the
+ * dashboard only after this code is deployed). All decisions live in
+ * lib/payments/bachs-webhook-handler.ts (certified offline with signed
+ * documented-shape payloads); this route only wires production deps.
+ *
+ * Native-checkout payments fulfil through completePaidCheckout;
+ * payment-link payments through fail-closed external fulfilment —
+ * anything unverifiable is held with the full payload, never dropped.
  */
 export async function POST(request: NextRequest) {
   await bootstrapRuntimeSecrets();
@@ -36,139 +39,76 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
 
   const rawBody = await request.text();
-
-  const webhookSecret = await getBachsWebhookSecret();
-  if (!webhookSecret) {
-    secureLog("error", "webhooks/bachs", "webhook secret not configured");
-    return NextResponse.json({ error: "Webhook not configured" }, { status: 503 });
-  }
-
-  const signatureOk = verifyBachsWebhookSignature({
-    rawBody,
-    signatureV2Header: request.headers.get("x-bachs-signature-v2"),
-    legacySignatureHeader: request.headers.get("x-bachs-signature"),
-    secret: webhookSecret,
-  });
-  if (!signatureOk) {
-    secureLog("warn", "webhooks/bachs", "invalid signature");
-    Sentry.captureMessage("Bachs webhook: invalid signature", { level: "warning" });
-    return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
-  }
-
-  const event = parseBachsEvent(rawBody);
-  if (!event) {
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
-  }
-
-  if (event.kind !== "success") {
-    return NextResponse.json({ received: true });
-  }
-
   const admin = await createAdminClientAsync();
 
-  // Resolve OUR transaction: by merchant reference when the payload carries
-  // it, else by the Bachs checkout session id stored at initialize time.
-  let reference = event.reference;
-  if (!reference && event.checkoutId) {
-    const { data: bySession } = await admin
-      .from("transactions")
-      .select("reference")
-      .eq("provider", "bachs")
-      .eq("provider_data->>bachs_checkout_id", event.checkoutId)
-      .maybeSingle();
-    reference = bySession?.reference ?? null;
-  }
-  if (!reference) {
-    // A signed, valid event we cannot map to a transaction (e.g. a payment
-    // created outside DigitalSkillX checkout). Ack so Bachs stops retrying;
-    // it is visible in logs for manual review.
-    secureLog("warn", "webhooks/bachs", "unmapped event", {
-      eventId: event.id,
-      type: event.type,
-    });
-    return NextResponse.json({ received: true, ignored: true });
-  }
+  const result = await handleBachsWebhook(
+    {
+      db: admin as { from(table: string): any },
+      webhookSecret: await getBachsWebhookSecret(),
+      completePaidCheckout: async (reference) => {
+        const r = await completePaidCheckout(reference);
+        return r.ok
+          ? { ok: true as const, buyerEmail: "buyerEmail" in r ? r.buyerEmail : null }
+          : {
+              ok: false as const,
+              error: "error" in r ? String(r.error) : "fulfilment_failed",
+              status: "status" in r ? Number(r.status) : 500,
+              permanent: "permanent" in r ? Boolean(r.permanent) : undefined,
+            };
+      },
+      trackNativePurchase: (reference, customerEmail) =>
+        trackNativeCoursePurchase({ admin, reference, customerEmail: customerEmail ?? null }),
+      fulfilExternal: (params) => fulfilBachsExternalEvent({ ...params, admin }),
+      registerExpired: async (params) => {
+        const { db, deps } = await buildRecoveryDeps(admin);
+        return registerBachsExpiredCheckout(
+          {
+            db,
+            recoveryDeps: deps,
+            verifySession: verifyBachsSession,
+            isEnrolled: async (email, courseId) => {
+              const { data: profile } = await admin
+                .from("profiles")
+                .select("id")
+                .eq("email", email)
+                .maybeSingle();
+              if (!profile?.id) return false;
+              const { data: enrollment } = await admin
+                .from("enrollments")
+                .select("id")
+                .eq("student_id", profile.id)
+                .eq("course_id", courseId)
+                .maybeSingle();
+              return Boolean(enrollment);
+            },
+            isCheckoutPaid: async (checkoutId) => {
+              const { data } = await admin
+                .from("transactions")
+                .select("id")
+                .eq("reference", checkoutId)
+                .eq("status", "success")
+                .maybeSingle();
+              return Boolean(data);
+            },
+            log: (level, event, fields) => secureLog(level, "bachs/expired", event, fields),
+          },
+          params,
+        );
+      },
+      log: (level, event, fields) => {
+        secureLog(level, "webhooks/bachs", event, fields);
+        if (level === "error") {
+          Sentry.captureMessage(`Bachs webhook: ${event}`, { level: "error", extra: fields });
+        }
+      },
+    },
+    {
+      rawBody,
+      signatureV2Header: request.headers.get("x-bachs-signature-v2"),
+      legacySignatureHeader: request.headers.get("x-bachs-signature"),
+      timestampHeader: request.headers.get("x-bachs-timestamp"),
+    },
+  );
 
-  const { data: tx } = await admin
-    .from("transactions")
-    .select("status, provider, provider_data, course_id")
-    .eq("reference", reference)
-    .maybeSingle();
-
-  if (!tx || tx.provider !== "bachs") {
-    return NextResponse.json({ received: true, ignored: true });
-  }
-
-  // Event-id dedupe (at-least-once delivery).
-  const dedupe = bachsEventAlreadySeen(tx.provider_data, event.id);
-  if (dedupe.seen) {
-    return NextResponse.json({ received: true, duplicate: true });
-  }
-  const dataObj =
-    tx.provider_data && typeof tx.provider_data === "object"
-      ? (tx.provider_data as Record<string, unknown>)
-      : {};
-  await admin
-    .from("transactions")
-    .update({
-      provider_data: {
-        ...dataObj,
-        bachs_webhook_event_ids: dedupe.nextIds,
-        ...(event.paymentId ? { bachs_payment_id: event.paymentId } : {}),
-        ...(event.checkoutId ? { bachs_checkout_id: event.checkoutId } : {}),
-      } as unknown as Json,
-    })
-    .eq("reference", reference);
-
-  if (tx.status === "success") {
-    // Already fulfilled (confirm route or an earlier delivery won the race):
-    // completePaidCheckout repairs enrolment if needed and no-ops otherwise.
-    const repair = await completePaidCheckout(reference);
-    if (repair.ok) {
-      await trackNativeCoursePurchase({ admin, reference });
-      return NextResponse.json({ received: true, alreadyFulfilled: true });
-    }
-    return NextResponse.json({ received: true, alreadyFulfilled: true });
-  }
-
-  if (tx.status === "failed") {
-    return NextResponse.json({ received: true, ignored: true });
-  }
-
-  const result = await completePaidCheckout(reference);
-
-  if (!result.ok) {
-    secureLog("error", "webhooks/bachs", "fulfillment failed", {
-      reference,
-      status: result.status,
-      error: result.error,
-    });
-    Sentry.captureMessage("Bachs webhook: fulfillment failed", {
-      level: "error",
-      extra: { reference, error: result.error, status: result.status },
-    });
-    const statusCode = Number(result.status);
-    const permanent =
-      ("permanent" in result && Boolean(result.permanent)) ||
-      statusCode === 404 ||
-      statusCode === 422;
-    if (permanent) {
-      // Hopeless cases (amount/course mismatch, missing buyer email): ack so
-      // Bachs does not retry forever; the row stays visible for support.
-      return NextResponse.json({ received: true, error: result.error });
-    }
-    // Transient (payment still processing / Bachs verify unavailable):
-    // non-2xx so Bachs retries delivery.
-    return NextResponse.json({ error: result.error }, { status: statusCode });
-  }
-
-  // Meta Purchase parity with the native Paystack path (catalog courses
-  // only; no-op otherwise, recorded once per reference).
-  await trackNativeCoursePurchase({
-    admin,
-    reference,
-    customerEmail: result.buyerEmail ?? null,
-  });
-
-  return NextResponse.json({ received: true });
+  return NextResponse.json(result.body, { status: result.status });
 }

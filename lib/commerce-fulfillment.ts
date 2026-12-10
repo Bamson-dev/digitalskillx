@@ -56,12 +56,13 @@ export async function fulfillCommercePurchase(params: {
   const { data: tx } = await params.admin
     .from("transactions")
     .select(
-      "id, course_id, bundle_id, digital_product_id, offer_id, paystack_data, status",
+      "id, course_id, bundle_id, digital_product_id, offer_id, paystack_data, provider_data, status",
     )
     .eq("reference", params.reference)
     .maybeSingle();
 
-  const meta = readCommerceMeta(tx?.paystack_data);
+  // Bachs rows carry commerce meta in provider_data; Paystack in paystack_data.
+  const meta = readCommerceMeta(tx?.provider_data ?? tx?.paystack_data);
   const courseIds = new Set<string>();
   if (params.primaryCourseId) courseIds.add(params.primaryCourseId);
   if (tx?.course_id) courseIds.add(tx.course_id);

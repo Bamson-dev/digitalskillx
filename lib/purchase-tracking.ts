@@ -1,7 +1,6 @@
 import "server-only";
 import { runtimeEnv } from "@/lib/runtime-env";
 import { secureLog } from "@/lib/secure-log";
-import type { PaystackExternalProduct } from "@/lib/paystack-external-products";
 import {
   buildMetaPurchaseEvent,
   metaCapiEventsUrl,
@@ -9,18 +8,19 @@ import {
   metaTestEventCodeEnvName,
   normalizeMetaTestEventCode,
   resolveMetaPixelId,
+  type MetaPurchaseProduct,
 } from "@/lib/purchase-tracking-payload";
 
 export type PurchaseTrackingContext = {
   reference: string;
   customerEmail: string;
   customerPhone?: string | null;
+  customerName?: string | null;
+  /** False for international (Bachs) buyers — no forced 234 prefix. */
+  assumeNigerianPhone?: boolean;
   clientIpAddress?: string | null;
   clientUserAgent?: string | null;
-  product: Pick<
-    PaystackExternalProduct,
-    "key" | "title" | "expectedAmountNgn" | "currency" | "metaPixelId" | "successRedirectUrl"
-  >;
+  product: MetaPurchaseProduct;
 };
 
 function stapeServerUrl(): string | undefined {
@@ -64,19 +64,19 @@ async function sendStapeGa4Purchase(ctx: PurchaseTrackingContext): Promise<void>
     event_name: "purchase",
     event: "purchase_stape",
     transaction_id: ctx.reference,
-    value: ctx.product.expectedAmountNgn,
+    value: (ctx.product.valueMajor ?? ctx.product.expectedAmountNgn),
     currency: ctx.product.currency,
     email,
     user_data: { email },
     ecommerce: {
       transaction_id: ctx.reference,
-      value: ctx.product.expectedAmountNgn,
+      value: (ctx.product.valueMajor ?? ctx.product.expectedAmountNgn),
       currency: ctx.product.currency,
       items: [
         {
           item_id: ctx.product.key,
           item_name: ctx.product.title,
-          price: ctx.product.expectedAmountNgn,
+          price: (ctx.product.valueMajor ?? ctx.product.expectedAmountNgn),
           quantity: 1,
         },
       ],
@@ -85,7 +85,7 @@ async function sendStapeGa4Purchase(ctx: PurchaseTrackingContext): Promise<void>
       {
         item_id: ctx.product.key,
         item_name: ctx.product.title,
-        price: ctx.product.expectedAmountNgn,
+        price: (ctx.product.valueMajor ?? ctx.product.expectedAmountNgn),
         quantity: 1,
       },
     ],
