@@ -470,6 +470,10 @@ await test("bachs client: documented session shape (string amount, corridors)", 
   assert.doesNotMatch(client, /currency_options:/);
   assert.match(client, /currency: "USD";/);
   assert.doesNotMatch(client, /currency: "NGN";/);
+  // Merchant absorbs the processing fee (owner decision 2026-12-11):
+  // buyer total must equal the exact course price, like payment links.
+  assert.match(client, /customer_bears_fee: false,/);
+  assert.doesNotMatch(client, /customer_bears_fee: true/);
 });
 
 await test("enroll button: currency choice, no same-currency provider choice", async () => {

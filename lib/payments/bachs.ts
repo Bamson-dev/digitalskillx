@@ -25,6 +25,8 @@ import type { VerifiedTransaction } from "@/lib/paystack";
  *   (USD_CARD, MOMO_GHS, ...). `pricing.currency_options` is a different
  *   feature (fixed local prices as a currency→amount map) and is not
  *   sent. Adaptive pricing is an account toggle, not a session field.
+ *   `customer_bears_fee: false` makes the merchant absorb the
+ *   processing fee so the buyer total equals the course price.
  * - Verify: GET /v1/checkout-sessions/{id} is the documented source of
  *   truth — top-level amount/currency are the BASE (price) values,
  *   `billing_currency` is what the buyer selected, `products[]` carries
@@ -138,6 +140,12 @@ export async function createBachsCheckoutSession(params: {
         BACHS_PAYMENT_METHOD_TYPES:
           runtimeEnv("BACHS_PAYMENT_METHOD_TYPES") ?? process.env.BACHS_PAYMENT_METHOD_TYPES,
       }),
+      // Merchant absorbs the processing fee (owner decision
+      // 2026-12-11): buyer total is exactly the course price, matching
+      // the payment links. Docs: customer_bears_fee=false on
+      // POST /v1/checkout-sessions overrides the account fee_handling
+      // default (docs.bachs.io/connect/processing-fees).
+      customer_bears_fee: false,
       metadata: { course_title: params.courseTitle },
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
