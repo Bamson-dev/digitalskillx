@@ -14,6 +14,7 @@ import {
   RECOVERY_TEST_RECIPIENT,
   USD_RECOVERY_TEST_RECIPIENT,
   clampToSendWindow,
+  usdRecoveryPaymentUrl,
   isExcludedRecoveryEmail,
   type RecoveryConfig,
 } from "./config";
@@ -895,6 +896,20 @@ async function loadProductSummary(db: Db, courseId: string | null) {
   return text && text.trim() ? text : null;
 }
 
+/**
+ * USD recovery CTA: the international dollar-only recovery landing
+ * page, tagged with the abandoned product and price. Product key comes
+ * from the group context (bachs_product_key), falling back to the
+ * product_id ("bachs:<key>").
+ */
+function usdRecoveryCtaUrl(group: Group) {
+  const key =
+    typeof group.product_context?.bachs_product_key === "string" && group.product_context.bachs_product_key
+      ? group.product_context.bachs_product_key
+      : group.product_id.replace(/^bachs:/, "");
+  return usdRecoveryPaymentUrl(key, group.amount_kobo);
+}
+
 async function deliver(
   db: Db,
   deps: RecoveryDeps,
@@ -918,10 +933,7 @@ async function deliver(
         firstName: firstNameFrom(group.customer_name),
         productTitle: group.product_title,
         amountMinor: group.amount_kobo,
-        paymentUrl:
-          typeof group.product_context?.payment_link_url === "string"
-            ? group.product_context.payment_link_url
-            : "",
+        paymentUrl: usdRecoveryCtaUrl(group),
         optOutUrl: links.optOutUrl,
       })
     : renderRecoveryEmail({
@@ -1592,8 +1604,9 @@ async function ensureUsdRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<G
  * Admin test send of one USD recovery letter (any of the 15 steps).
  * Hard-wired to USD_RECOVERY_TEST_RECIPIENT (bamzonline1@gmail.com):
  * no caller-supplied recipient, refuses if the constant ever changes.
- * Renders the Masterclass letter at $19.99 with the real Bachs payment
- * link and a real tokenised opt-out link from the USD test group.
+ * Renders the Masterclass letter at $19.99 with the real international
+ * recovery landing-page CTA and a real tokenised opt-out link from the
+ * USD test group.
  * Bypasses the sending gate on purpose: it is the pre-activation proof.
  */
 export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step: string = "initial") {
@@ -1614,7 +1627,7 @@ export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step:
     firstName: "Bamidele",
     productTitle: group.product_title,
     amountMinor: group.amount_kobo,
-    paymentUrl: "https://checkout.bachs.io/pay/pl_bf594131feb6",
+    paymentUrl: usdRecoveryCtaUrl(group),
     optOutUrl: links.optOutUrl,
   });
   const today = new Date(deps.now()).toISOString().slice(0, 10);
