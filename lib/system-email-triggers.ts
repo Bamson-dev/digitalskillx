@@ -16,6 +16,10 @@ import { studentFirstName } from "@/lib/student-name";
 import { siteUrl } from "@/lib/org";
 import { courseCompletionPct } from "@/lib/progress";
 import { isMissingRelationError } from "@/lib/schema-guard";
+import {
+  getEmailTelegramUrl,
+  getStudentEmailTelegramUrl,
+} from "@/lib/telegram-visibility-server";
 
 const CHECKOUT_ABANDON_EMAIL_COOLDOWN_MS = 72 * 60 * 60 * 1000;
 
@@ -82,6 +86,10 @@ export async function sendWelcomeEmailIfNeeded(params: {
       ? [...new Set<any>(params.courseNamesOverride.filter(Boolean))]
       : await loadStudentCourseNames(params.studentId, params.checkoutCourseId);
 
+  const telegramUrl = await getStudentEmailTelegramUrl(
+    params.studentId,
+    params.checkoutCourseId,
+  ).catch(() => null);
   const tpl = studentWelcomeEmail({
     firstName: studentFirstName(params.fullName),
     email: params.email,
@@ -91,6 +99,7 @@ export async function sendWelcomeEmailIfNeeded(params: {
     settingsUrl: `${baseUrl}/settings`,
     supportEmail: sender.replyTo ?? sender.fromAddress,
     brandColor: settings.primary_color,
+    telegramUrl,
   });
 
   const result = await sendSystemEmail({
@@ -135,6 +144,7 @@ export async function sendCourseEnrollmentEmail(params: {
   const sender = await getEmailSenderConfig();
   const baseUrl = siteUrl();
 
+  const telegramUrl = await getEmailTelegramUrl(params.courseId).catch(() => null);
   const tpl = courseEnrollmentEmail({
     firstName: studentFirstName(params.fullName),
     courseTitle: course.title,
@@ -142,6 +152,7 @@ export async function sendCourseEnrollmentEmail(params: {
     loginUrl: `${baseUrl}/login`,
     supportEmail: sender.replyTo ?? sender.fromAddress,
     brandColor: settings.primary_color,
+    telegramUrl,
   });
 
   return sendSystemEmail({
@@ -204,6 +215,7 @@ async function sendCourseAccessEmail(
       earlyAccess = false;
     }
   }
+  const telegramUrl = await getEmailTelegramUrl(params.courseId).catch(() => null);
   const tpl = paystackCourseAccessReadyEmail({
     international: type === "bachs_course_access",
     earlyAccess,
@@ -216,6 +228,7 @@ async function sendCourseAccessEmail(
     password: params.password,
     supportEmail: sender.replyTo ?? sender.fromAddress,
     brandColor: settings.primary_color,
+    telegramUrl,
   });
 
   return sendSystemEmail({

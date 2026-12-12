@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, List } from "lucide-react";
 import { LessonOutline } from "@/components/student/lesson-outline";
+import { TelegramJoinBanner } from "@/components/student/telegram-join";
 import { Sheet } from "@/components/ui/sheet";
 import { toPercent } from "@/lib/utils";
 import type { ModuleWithLessons } from "@/lib/lesson-display";
@@ -18,6 +19,8 @@ export function LessonLearningLayout({
   progressPct,
   lessonIndex,
   totalLessons,
+  telegramUrl,
+  telegramCourseId,
   children,
 }: {
   courseId: string;
@@ -29,6 +32,8 @@ export function LessonLearningLayout({
   progressPct: number;
   lessonIndex: number;
   totalLessons: number;
+  telegramUrl?: string | null;
+  telegramCourseId?: string | null;
   children: React.ReactNode;
 }) {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -54,6 +59,14 @@ export function LessonLearningLayout({
     <div className="grid min-w-0 gap-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-8">
       <aside className="order-2 hidden min-w-0 border-r border-neutral-200 pr-4 lg:order-1 lg:sticky lg:top-4 lg:block lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-hidden">
         {outline}
+        {telegramUrl ? (
+          <TelegramJoinBanner
+            url={telegramUrl}
+            courseId={telegramCourseId}
+            surface="lesson_sidebar"
+            className="mt-4 flex-col items-stretch"
+          />
+        ) : null}
       </aside>
 
       <div className="order-1 min-w-0 overflow-x-hidden lg:order-2">
@@ -91,6 +104,15 @@ export function LessonLearningLayout({
           </div>
         </div>
 
+        {telegramUrl ? (
+          <div className="px-3 pt-3 lg:hidden">
+            <TelegramJoinBanner
+              url={telegramUrl}
+              courseId={telegramCourseId}
+              surface="lesson_mobile"
+            />
+          </div>
+        ) : null}
         {children}
       </div>
 

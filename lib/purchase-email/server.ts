@@ -18,6 +18,7 @@ import {
   verifyBachsSession,
 } from "@/lib/payments/bachs-external-server";
 import { buildSendPathDeps } from "./send-path";
+import { getEmailTelegramUrl } from "@/lib/telegram-visibility-server";
 import {
   isExternalPurchase,
   recoverPurchaseAccessWithNewEmail as recoverPurchaseAccessWithNewEmailEngine,
@@ -58,7 +59,9 @@ async function renderAccessEmail(admin: DbClient, tx: TxRow): Promise<RenderedEm
   const sender = await getEmailSenderConfig();
   const base = siteUrl();
   const coursePath = `/courses/${tx.course_id}`;
+  const telegramUrl = await getEmailTelegramUrl(tx.course_id).catch(() => null);
   const tpl = paystackCourseAccessReadyEmail({
+    telegramUrl,
     earlyAccess: Boolean(course.is_coming_soon),
     firstName: studentFirstName(profile.full_name ?? "there"),
     courseTitle: course.title,

@@ -16,6 +16,8 @@ import { recommendCourses } from "@/lib/recommendations";
 import { DashboardCompanionWelcome } from "@/components/student/dashboard-companion-welcome";
 import { fetchVisibleStudentAnnouncements } from "@/lib/platform-announcements";
 import { formatDate, toPercent } from "@/lib/utils";
+import { TelegramJoinCard } from "@/components/student/telegram-join";
+import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -73,6 +75,8 @@ export default async function StudentDashboardPage() {
     ? await resumeLessonPath(profile.id, continueCourse.course.id)
     : null;
 
+  const telegramCard = await getDashboardTelegram(myCourses.map((row) => row.courseId));
+
   const activeCourses = myCourses.filter(({ course, pct }) => course && pct < 100);
   const completedCourses = myCourses.filter(({ course, pct }) => course && pct >= 100);
 
@@ -92,6 +96,10 @@ export default async function StudentDashboardPage() {
           </Link>
         </p>
       </header>
+
+      {telegramCard ? (
+        <TelegramJoinCard url={telegramCard.url} courseId={telegramCard.courseId} />
+      ) : null}
 
       <StudentFixedAnnouncements announcements={fixedAnnouncements} />
 

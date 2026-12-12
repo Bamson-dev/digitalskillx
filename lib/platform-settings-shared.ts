@@ -13,6 +13,8 @@ export type PlatformSettingsValues = {
   email_reply_to: string | null;
   default_certificate_template_id: string | null;
   default_certificate_template_key: string | null;
+  telegram_group_url: string | null;
+  telegram_banners_enabled: boolean;
 };
 
 export const PLATFORM_SETTINGS_DEFAULTS: PlatformSettingsValues = {
@@ -25,6 +27,8 @@ export const PLATFORM_SETTINGS_DEFAULTS: PlatformSettingsValues = {
   email_reply_to: null,
   default_certificate_template_id: null,
   default_certificate_template_key: "gold_charcoal",
+  telegram_group_url: null,
+  telegram_banners_enabled: true,
 };
 
 export const TIMEZONE_OPTIONS = [

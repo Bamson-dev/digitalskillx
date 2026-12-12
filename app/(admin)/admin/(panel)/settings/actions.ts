@@ -221,3 +221,45 @@ export async function saveIntegrationSettings(
     };
   }
 }
+
+export async function saveTelegramSettings(
+  _prev: SettingsState,
+  formData: FormData,
+): Promise<SettingsState> {
+  try {
+    const profile = await requireAdmin();
+    const rawUrl = String(formData.get("telegram_group_url") ?? "").trim();
+    const enabled = formData.get("telegram_banners_enabled") === "on";
+
+    let telegramGroupUrl: string | null = null;
+    if (rawUrl) {
+      const { normalizeTelegramCommunityUrl } = await import(
+        "@/lib/course-community"
+      );
+      telegramGroupUrl = normalizeTelegramCommunityUrl(rawUrl);
+      if (!telegramGroupUrl) {
+        return {
+          error:
+            "Enter a valid Telegram invite link, for example https://t.me/+abc123.",
+        };
+      }
+    }
+
+    await upsertSettings(
+      {
+        telegram_group_url: telegramGroupUrl,
+        telegram_banners_enabled: enabled,
+      },
+      profile.id,
+    );
+    await logAudit({ action: "settings_telegram_saved" });
+    revalidatePath(SETTINGS_PATH);
+    revalidatePath("/dashboard");
+    return { message: "Telegram settings saved." };
+  } catch (err) {
+    return {
+      error:
+        err instanceof Error ? err.message : "Could not save Telegram settings.",
+    };
+  }
+}

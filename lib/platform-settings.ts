@@ -35,6 +35,8 @@ function mergeSettings(row: SettingsRow | null): PlatformSettingsValues {
     default_certificate_template_key:
       row.default_certificate_template_key ??
       PLATFORM_SETTINGS_DEFAULTS.default_certificate_template_key,
+    telegram_group_url: row.telegram_group_url ?? null,
+    telegram_banners_enabled: row.telegram_banners_enabled ?? true,
   };
 }
 

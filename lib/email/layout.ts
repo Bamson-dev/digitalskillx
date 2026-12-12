@@ -15,6 +15,8 @@ export function emailLayout(params: {
   title: string;
   bodyHtml: string;
   cta?: { label: string; url: string };
+  /** Optional second button under the main CTA, with a line above it. */
+  secondaryCta?: { label: string; url: string; line?: string };
   supportEmail?: string;
 }) {
   const brand = params.brandColor?.trim() || DEFAULT_BRAND;
@@ -23,6 +25,17 @@ export function emailLayout(params: {
         <tr>
           <td style="border-radius:10px;background:${brand};">
             <a href="${escapeHtml(params.cta.url)}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">${escapeHtml(params.cta.label)}</a>
+          </td>
+        </tr>
+      </table>`
+    : "";
+
+  const secondaryCtaBlock = params.secondaryCta
+    ? `<p style="margin:20px 0 10px;font-size:14px;line-height:1.6;color:#475569;">${escapeHtml(params.secondaryCta.line ?? "")}</p>
+      <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 8px;">
+        <tr>
+          <td style="border-radius:10px;background:#229ED9;">
+            <a href="${escapeHtml(params.secondaryCta.url)}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">${escapeHtml(params.secondaryCta.label)}</a>
           </td>
         </tr>
       </table>`
@@ -52,6 +65,7 @@ export function emailLayout(params: {
             <td style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:32px 28px;">
               ${params.bodyHtml}
               ${ctaBlock}
+              ${secondaryCtaBlock}
             </td>
           </tr>
           <tr>

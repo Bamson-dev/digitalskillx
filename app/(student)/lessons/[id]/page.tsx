@@ -29,6 +29,18 @@ import { getCourseRecommendationsForDisplay } from "@/lib/course-recommendations
 import type { Lesson, Module } from "@/types/database";
 import { CourseContinuityBeacon } from "@/components/student/course-continuity-beacon";
 import { buildContinuitySnapshot } from "@/lib/course-continuity/snapshot";
+import {
+  TelegramFirstLessonBlock,
+  TelegramJoinReminder,
+} from "@/components/student/telegram-join";
+import {
+  getTelegramSettings,
+  isTelegramReminderDismissed,
+} from "@/lib/telegram-visibility-server";
+import {
+  resolveTelegramUrl,
+  shouldShowTelegramReminder,
+} from "@/lib/telegram-visibility";
 
 export const metadata: Metadata = { title: "Lesson" };
 
@@ -102,7 +114,7 @@ export default async function LessonPage({ params }: { params: { id: string } })
   ] = await Promise.all([
     supabase
       .from("courses")
-      .select("id, title, certificate_enabled, companion_enabled, celebrations_enabled")
+      .select("id, title, certificate_enabled, companion_enabled, celebrations_enabled, community_telegram_url")
       .eq("id", courseId)
       .single(),
     supabase.from("modules").select("*, lessons(*)").eq("course_id", courseId),
@@ -162,6 +174,7 @@ export default async function LessonPage({ params }: { params: { id: string } })
     certificate_enabled: boolean | null;
     companion_enabled?: boolean | null;
     celebrations_enabled?: boolean | null;
+    community_telegram_url?: string | null;
   } | null;
   if (courseResult.error && isMissingColumnError(courseResult.error.message)) {
     const fallback = await supabase
@@ -170,7 +183,7 @@ export default async function LessonPage({ params }: { params: { id: string } })
       .eq("id", courseId)
       .single();
     course = fallback.data
-      ? { ...fallback.data, companion_enabled: true, celebrations_enabled: true }
+      ? { ...fallback.data, companion_enabled: true, celebrations_enabled: true, community_telegram_url: null }
       : null;
   }
 
@@ -271,6 +284,24 @@ export default async function LessonPage({ params }: { params: { id: string } })
 
   const engagement = resolveEngagementFlags(course ?? undefined);
 
+  const telegramSettings = await getTelegramSettings();
+  const telegramUrl = resolveTelegramUrl({
+    courseUrl: course?.community_telegram_url,
+    platformUrl: telegramSettings.platformUrl,
+    enabled: telegramSettings.enabled,
+  });
+  const isFirstLesson = ordered[0]?.id === lesson.id;
+  const firstLessonCompleted = Boolean(ordered[0] && completedIds.has(ordered[0].id));
+  const showTelegramReminder =
+    telegramUrl && firstLessonCompleted
+      ? shouldShowTelegramReminder({
+          enabled: telegramSettings.enabled,
+          url: telegramUrl,
+          firstLessonCompleted,
+          dismissed: await isTelegramReminderDismissed(studentId),
+        })
+      : false;
+
   return (
     <LessonLearningLayout
       courseId={courseId}
@@ -282,6 +313,8 @@ export default async function LessonPage({ params }: { params: { id: string } })
       progressPct={progressPct}
       lessonIndex={lessonIndex}
       totalLessons={totalLessons}
+      telegramUrl={telegramUrl}
+      telegramCourseId={courseId}
     >
       <ClassroomEngagementRoot
         companionEnabled={engagement.companionEnabled}
@@ -315,6 +348,16 @@ export default async function LessonPage({ params }: { params: { id: string } })
         </div>
       ) : (
         <div className="space-y-6 pb-2">
+          {telegramUrl && isFirstLesson ? (
+            <div className="pt-4 sm:pt-0">
+              <TelegramFirstLessonBlock url={telegramUrl} courseId={courseId} />
+            </div>
+          ) : null}
+          {telegramUrl && showTelegramReminder ? (
+            <div className="pt-4 sm:pt-0">
+              <TelegramJoinReminder url={telegramUrl} courseId={courseId} />
+            </div>
+          ) : null}
           <LessonPlayer
             lesson={lesson}
             studentEmail={profile.email}
