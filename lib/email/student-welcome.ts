@@ -18,6 +18,7 @@ export type StudentWelcomeEmailParams = {
   settingsUrl: string;
   supportEmail: string;
   brandColor?: string;
+  telegramUrl?: string | null;
 };
 
 /** Welcome email for admin-created students (single or bulk). */
@@ -93,6 +94,18 @@ export function studentWelcomeEmail(p: StudentWelcomeEmailParams) {
                   </td>
                 </tr>
               </table>
+              ${
+                p.telegramUrl
+                  ? `<p style="margin:20px 0 10px;font-size:14px;line-height:1.6;color:#475569;">Join the student Telegram group. Get help when you're stuck.</p>
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 8px;">
+                <tr>
+                  <td style="border-radius:10px;background:#229ED9;">
+                    <a href="${escapeHtml(p.telegramUrl)}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">Join on Telegram</a>
+                  </td>
+                </tr>
+              </table>`
+                  : ""
+              }
               <p style="margin:12px 0 0;font-size:13px;line-height:1.6;color:#64748b;">
                 Login URL: <a href="${escapeHtml(p.loginUrl)}" style="color:${brand};">${escapeHtml(p.loginUrl)}</a>
               </p>

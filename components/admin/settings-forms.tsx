@@ -14,8 +14,10 @@ import {
   saveEmailSettings,
   saveIntegrationSettings,
   savePlatformSettings,
+  saveTelegramSettings,
   type SettingsState,
 } from "@/app/(admin)/admin/(panel)/settings/actions";
+import type { TelegramClickTotal } from "@/lib/telegram-visibility";
 import type { PlatformSettingsValues } from "@/lib/platform-settings-shared";
 import { TIMEZONE_OPTIONS } from "@/lib/platform-settings-shared";
 import { CertificateTemplateSettings } from "@/components/admin/certificate-template-settings";
@@ -260,6 +262,85 @@ function IntegrationSettingsForm({
   );
 }
 
+function TelegramSettingsForm({
+  settings,
+  clickTotals,
+}: {
+  settings: PlatformSettingsValues;
+  clickTotals: TelegramClickTotal[];
+}) {
+  const [state, action] = useFormState(saveTelegramSettings, initial);
+  const { label } = useFormStateSaveUx(state, {
+    successToast: "Telegram settings saved successfully.",
+    idleLabel: "Save Changes",
+  });
+  const totalClicks = clickTotals.reduce((sum, row) => sum + row.clicks, 0);
+
+  return (
+    <Card>
+      <CardHeader
+        title="Telegram student group"
+        description="Join buttons on the dashboard, inside courses and lessons, and in access emails. Each course can have its own link in Course settings, Advanced, Community. The course link wins. This platform link is only a fallback."
+      />
+      <form action={action} className="space-y-4">
+        <div>
+          <Label htmlFor="telegram_group_url">Platform Telegram invite link (fallback)</Label>
+          <Input
+            id="telegram_group_url"
+            name="telegram_group_url"
+            defaultValue={settings.telegram_group_url ?? ""}
+            placeholder="https://t.me/+your_invite"
+          />
+          <p className="mt-1 text-xs text-muted">
+            Leave empty to use only per-course links. Courses with no link and no
+            fallback show no banner.
+          </p>
+        </div>
+        <label className="flex min-h-[44px] items-center gap-3 text-sm font-medium">
+          <input
+            type="checkbox"
+            name="telegram_banners_enabled"
+            defaultChecked={settings.telegram_banners_enabled}
+            className="h-5 w-5"
+          />
+          Show Telegram join banners, cards, reminders, and email buttons
+        </label>
+        <AdminSaveButton label={label}>{label}</AdminSaveButton>
+        <AdminInlineFeedback state={state} />
+      </form>
+      <div className="mt-6 border-t border-border pt-4">
+        <p className="text-sm font-semibold">
+          Join button taps, last 30 days: {totalClicks}
+        </p>
+        {clickTotals.length === 0 ? (
+          <p className="mt-1 text-xs text-muted">No taps recorded yet.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="text-xs uppercase text-muted">
+                  <th className="py-1 pr-3 font-medium">Day</th>
+                  <th className="py-1 pr-3 font-medium">Course</th>
+                  <th className="py-1 font-medium">Taps</th>
+                </tr>
+              </thead>
+              <tbody>
+                {clickTotals.slice(0, 30).map((row) => (
+                  <tr key={`${row.courseId ?? "none"}-${row.day}`} className="border-t border-border">
+                    <td className="py-1.5 pr-3 tabular-nums">{row.day}</td>
+                    <td className="py-1.5 pr-3">{row.courseTitle}</td>
+                    <td className="py-1.5 tabular-nums">{row.clicks}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export function SettingsForms({
   settings,
   categories,
@@ -268,8 +349,10 @@ export function SettingsForms({
   paystackConfigured,
   serviceRoleConfigured,
   emailConfigured,
+  telegramClickTotals,
 }: {
   settings: PlatformSettingsValues;
+  telegramClickTotals?: TelegramClickTotal[];
   categories: CategoryMapping[];
   youtubeConfigured: boolean;
   deepseekConfigured: boolean;
@@ -281,6 +364,7 @@ export function SettingsForms({
     <div className="space-y-6">
       <PlatformSettingsForm settings={settings} />
       <EmailSettingsForm settings={settings} />
+      <TelegramSettingsForm settings={settings} clickTotals={telegramClickTotals ?? []} />
       <IntegrationSettingsForm
         youtubeConfigured={youtubeConfigured}
         deepseekConfigured={deepseekConfigured}

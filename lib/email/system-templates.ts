@@ -104,6 +104,7 @@ export type CourseEnrollmentEmailParams = {
   loginUrl: string;
   supportEmail: string;
   brandColor?: string;
+  telegramUrl?: string | null;
 };
 
 export function courseEnrollmentEmail(p: CourseEnrollmentEmailParams) {
@@ -135,6 +136,13 @@ export function courseEnrollmentEmail(p: CourseEnrollmentEmailParams) {
       title: `You're enrolled — ${p.courseTitle}`,
       bodyHtml,
       cta: { label: "Start learning", url: p.courseUrl },
+      secondaryCta: p.telegramUrl
+        ? {
+            label: "Join on Telegram",
+            url: p.telegramUrl,
+            line: "Join the student Telegram group. Get help when you're stuck.",
+          }
+        : undefined,
       supportEmail: p.supportEmail,
     }),
   };
@@ -273,6 +281,8 @@ export type PaystackCourseAccessEmailParams = {
   earlyAccess?: boolean;
   /** Bachs international buyer: copy-rule wording (contractions, no em dashes). */
   international?: boolean;
+  /** Telegram invite for this course (or platform fallback). Hidden when empty. */
+  telegramUrl?: string | null;
 };
 
 export function paystackCourseAccessReadyEmail(p: PaystackCourseAccessEmailParams) {
@@ -341,6 +351,13 @@ export function paystackCourseAccessReadyEmail(p: PaystackCourseAccessEmailParam
         label: p.earlyAccess ? "Log in and view your course" : p.password ? "Log in and start learning" : "Start learning",
         url: p.loginUrl,
       },
+      secondaryCta: p.telegramUrl
+        ? {
+            label: "Join on Telegram",
+            url: p.telegramUrl,
+            line: "Join the student Telegram group. Get help when you're stuck.",
+          }
+        : undefined,
       supportEmail: p.supportEmail,
     }),
   };

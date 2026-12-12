@@ -8,6 +8,7 @@ import { paystackSecretKeyConfigured } from "@/lib/env-paystack";
 import { serviceRoleKeyConfigured } from "@/lib/env-service-role";
 import { emailDeliveryConfigured } from "@/lib/env-email";
 import { SettingsForms } from "@/components/admin/settings-forms";
+import { getTelegramClickTotals } from "@/lib/telegram-visibility-server";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -17,7 +18,7 @@ export default async function AdminSettingsPage() {
   await requireAdmin();
   const supabase = createClient();
 
-  const [settings, { data: categories }, youtubeConfigured, deepseekConfigured, paystackConfigured, serviceRoleConfigured, emailConfigured] =
+  const [settings, { data: categories }, youtubeConfigured, deepseekConfigured, paystackConfigured, serviceRoleConfigured, emailConfigured, telegramClickTotals] =
     await Promise.all([
     getPlatformSettings(supabase),
     supabase
@@ -29,6 +30,7 @@ export default async function AdminSettingsPage() {
     paystackSecretKeyConfigured(supabase),
     serviceRoleKeyConfigured(supabase),
     emailDeliveryConfigured(),
+    getTelegramClickTotals(),
   ]);
 
   return (
@@ -47,6 +49,7 @@ export default async function AdminSettingsPage() {
         paystackConfigured={paystackConfigured}
         serviceRoleConfigured={serviceRoleConfigured}
         emailConfigured={emailConfigured}
+        telegramClickTotals={telegramClickTotals}
       />
     </div>
   );

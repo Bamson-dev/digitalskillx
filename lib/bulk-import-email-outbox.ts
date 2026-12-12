@@ -11,6 +11,7 @@ import { isMissingColumnError } from "@/lib/schema-guard";
 import { isSyntheticTestRecipient } from "@/lib/email/synthetic-recipient";
 import { resendConfigured } from "@/lib/email/providers/resend";
 import { buildCourseResolver } from "@/lib/course-resolver";
+import { getStudentEmailTelegramUrl } from "@/lib/telegram-visibility-server";
 import type { Database } from "@/types/database";
 
 export type OutboxKind = "welcome" | "enrollment_notice";
@@ -322,7 +323,11 @@ export async function drainBulkImportEmailOutbox(
           brandColor: settings.primary_color,
         });
       } else {
+        const telegramUrl = await getStudentEmailTelegramUrl(studentId).catch(
+          () => null,
+        );
         const tpl = courseEnrollmentEmail({
+          telegramUrl,
           firstName: studentFirstName(fullName),
           courseTitle: courseTitle ?? "your course",
           courseUrl: `${siteUrl()}/dashboard`,

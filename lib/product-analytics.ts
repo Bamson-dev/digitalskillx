@@ -32,7 +32,8 @@ export type ProductEventName =
   | "upsell_accepted"
   | "upsell_declined"
   | "course_completed"
-  | "product_purchased";
+  | "product_purchased"
+  | "telegram_join_click";
 
 export const PRODUCT_EVENT_NAMES: readonly ProductEventName[] = [
   "course_view",
@@ -64,6 +65,7 @@ export const PRODUCT_EVENT_NAMES: readonly ProductEventName[] = [
   "upsell_declined",
   "course_completed",
   "product_purchased",
+  "telegram_join_click",
 ] as const;
 
 export type ProductEventPayload = {

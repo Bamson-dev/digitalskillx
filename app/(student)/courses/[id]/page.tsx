@@ -19,6 +19,8 @@ import { courseOverviewBlurb } from "@/lib/course-copy-format";
 import type { Lesson, Module } from "@/types/database";
 import { CourseContinuityBeacon } from "@/components/student/course-continuity-beacon";
 import { buildContinuitySnapshot } from "@/lib/course-continuity/snapshot";
+import { TelegramJoinBanner } from "@/components/student/telegram-join";
+import { resolveCourseTelegramUrl } from "@/lib/telegram-visibility-server";
 
 export const metadata: Metadata = { title: "Course" };
 
@@ -85,6 +87,7 @@ export default async function CourseDetailPage({
   if (!course) notFound();
 
   const communityLinks = courseCommunityFromRow(course);
+  const telegramUrl = await resolveCourseTelegramUrl(communityLinks.telegramUrl);
 
   if (course.is_coming_soon && !isAdminPreview) {
     return (
@@ -98,7 +101,7 @@ export default async function CourseDetailPage({
           promoVideoUrl={course.promo_video_url}
           learningOutcomes={course.learning_outcomes ?? []}
           instructorName={course.instructor_name}
-          communityLinks={communityLinks}
+          communityLinks={{ ...communityLinks, telegramUrl }}
           backHref="/courses"
           backLabel="Back to courses"
         />
@@ -222,6 +225,10 @@ export default async function CourseDetailPage({
         </div>
       </section>
 
+      {telegramUrl ? (
+        <TelegramJoinBanner url={telegramUrl} courseId={course.id} surface="course_page" />
+      ) : null}
+
       {outcomes.length > 0 ? (
         <section className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-8">
           <h2 className="font-display text-xl font-bold text-neutral-950">What you&apos;ll learn</h2>
@@ -255,7 +262,7 @@ export default async function CourseDetailPage({
         </section>
       ) : null}
 
-      <CourseCommunitySection links={communityLinks} courseTitle={course.title} />
+      <CourseCommunitySection links={{ ...communityLinks, telegramUrl: null }} courseTitle={course.title} />
 
       {modules.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500">

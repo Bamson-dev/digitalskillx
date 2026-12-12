@@ -286,6 +286,8 @@ export type PlatformSettings = {
   email_reply_to: string | null;
   default_certificate_template_id: string | null;
   default_certificate_template_key: string | null;
+  telegram_group_url: string | null;
+  telegram_banners_enabled: boolean;
   updated_at: string;
   updated_by: string | null;
 };
@@ -475,6 +477,12 @@ export type AuditLog = Timestamps & {
   target_type: string | null;
   target_id: string | null;
   metadata: Json;
+};
+
+export type StudentPromptDismissal = {
+  student_id: string;
+  key: string;
+  dismissed_at: string;
 };
 
 export type ProductEvent = {
@@ -1325,6 +1333,10 @@ export type Database = {
       admin_notes: Table<AdminNote>;
       audit_logs: Table<AuditLog>;
       product_events: Table<ProductEvent>;
+      student_prompt_dismissals: Table<
+        StudentPromptDismissal,
+        [Rel<"student_prompt_dismissals_student_id_fkey", "student_id", "profiles", "id">]
+      >;
       ai_conversations: Table<AiConversation>;
       support_requests: Table<
         SupportRequest,

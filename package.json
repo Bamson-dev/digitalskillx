@@ -57,7 +57,8 @@
     "test:purchase-email-monitoring": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-purchase-email-monitoring.mjs",
     "test:certificate-system": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-certificate-system.mjs",
     "test:nestuge-webhook": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-nestuge-webhook.mjs",
-    "test:bachs": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-bachs-webhook.mjs"
+    "test:bachs": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-bachs-webhook.mjs",
+    "test:telegram": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-telegram-visibility.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1106.0",
