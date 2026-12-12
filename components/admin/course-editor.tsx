@@ -699,8 +699,12 @@ function LessonRow({
             <Input name="content_url" defaultValue={lesson.content_url ?? ""} placeholder="https://youtube.com/watch?v=…" />
           </div>
           <div className="sm:col-span-2">
-            <Label>Text content (for text lessons)</Label>
+            <Label>Text content (shows below the video for students)</Label>
             <Textarea name="content_text" rows={3} defaultValue={lesson.content_text ?? ""} />
+            <p className="mt-1 text-xs text-muted">
+              Appears on the student lesson page under the video as Lesson notes. Leave blank to
+              show nothing.
+            </p>
           </div>
           <div>
             <Label>Required watch %</Label>

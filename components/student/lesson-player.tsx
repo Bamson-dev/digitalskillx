@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { resolveVideo, youtubeLessonEmbedUrl } from "@/lib/video";
 import { displayStudentLessonTitle } from "@/lib/lesson-display";
+import { linkifyLessonNotes, shouldShowLessonNotesPanel } from "@/lib/lesson-notes";
 import { siteUrl } from "@/lib/org";
 import { cn } from "@/lib/utils";
 import type { Lesson, Bookmark as BookmarkType } from "@/types/database";
@@ -63,6 +64,12 @@ export function LessonPlayer({
   return (
     <div className="space-y-0">
       <LessonContent lesson={lesson} studentEmail={studentEmail} />
+
+      {shouldShowLessonNotesPanel(lesson.lesson_type, lesson.content_text) ? (
+        <div className="px-4 pt-5 sm:px-0 sm:pt-6">
+          <LessonNotesPanel contentText={lesson.content_text ?? ""} />
+        </div>
+      ) : null}
 
       <div className="space-y-5 px-4 pt-5 sm:px-0 sm:pt-6">
         <header className="space-y-2">
@@ -172,6 +179,36 @@ export function LessonPlayer({
         </div>
       </div>
     </div>
+  );
+}
+
+function LessonNotesPanel({ contentText }: { contentText: string }) {
+  return (
+    <section
+      aria-label="Lesson notes"
+      className="border border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-neutral-900 sm:px-5"
+    >
+      <h2 className="font-display text-sm font-bold text-neutral-900 dark:text-neutral-50">
+        Lesson notes
+      </h2>
+      <div className="mt-2 select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-700 dark:text-neutral-200">
+        {linkifyLessonNotes(contentText).map((segment, i) =>
+          segment.type === "link" ? (
+            <a
+              key={i}
+              href={segment.href}
+              target={segment.href.startsWith("mailto:") ? undefined : "_blank"}
+              rel="noreferrer"
+              className="font-medium text-brand underline underline-offset-2 hover:opacity-80"
+            >
+              {segment.value}
+            </a>
+          ) : (
+            <span key={i}>{segment.value}</span>
+          ),
+        )}
+      </div>
+    </section>
   );
 }
 
