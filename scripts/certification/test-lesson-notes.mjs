@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+/**
+ * Lesson notes on video lessons, offline.
+ * Covers panel show/hide rules, linkify, and wiring contracts for the
+ * student lesson view and the admin label.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (rel) => readFile(join(root, rel), "utf8");
+
+let passed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`ok  ${name}`);
+  } catch (err) {
+    console.error(`FAIL ${name}`);
+    console.error(err);
+    process.exitCode = 1;
+  }
+}
+
+const { hasLessonNotes, shouldShowLessonNotesPanel, linkifyLessonNotes } = await import(
+  "@/lib/lesson-notes"
+);
+
+await test("video lesson with text shows the notes panel", () => {
+  assert.equal(shouldShowLessonNotesPanel("video", "Use code ABC123"), true);
+});
+
+await test("audio, embed, pdf, slides and download lessons with text show the panel", () => {
+  for (const type of ["audio", "embed", "pdf", "slides", "download"]) {
+    assert.equal(shouldShowLessonNotesPanel(type, "Read this"), true, type);
+  }
+});
+
+await test("empty or whitespace text shows no panel on any type", () => {
+  for (const type of ["video", "audio", "embed", "text"]) {
+    assert.equal(shouldShowLessonNotesPanel(type, ""), false, type);
+    assert.equal(shouldShowLessonNotesPanel(type, "   \n  "), false, type);
+    assert.equal(shouldShowLessonNotesPanel(type, null), false, type);
+    assert.equal(shouldShowLessonNotesPanel(type, undefined), false, type);
+  }
+  assert.equal(hasLessonNotes(" x "), true);
+});
+
+await test("text lesson keeps existing rendering, no duplicate panel", () => {
+  assert.equal(shouldShowLessonNotesPanel("text", "<p>Body</p>"), false);
+});
+
+await test("linkify makes URLs and emails clickable, keeps line breaks", () => {
+  const segments = linkifyLessonNotes(
+    "Code: ABC123\nRedeem at https://example.com/redeem.\nHelp: support@example.com or www.example.com/help",
+  );
+  const links = segments.filter((s) => s.type === "link");
+  assert.deepEqual(
+    links.map((l) => l.href),
+    ["https://example.com/redeem", "mailto:support@example.com", "https://www.example.com/help"],
+  );
+  const joined = segments.map((s) => s.value).join("");
+  assert.equal(
+    joined,
+    "Code: ABC123\nRedeem at https://example.com/redeem.\nHelp: support@example.com or www.example.com/help",
+  );
+});
+
+await test("linkify leaves plain code lines untouched and selectable", () => {
+  const segments = linkifyLessonNotes("Your code is ABC-123-XYZ");
+  assert.deepEqual(segments, [{ type: "text", value: "Your code is ABC-123-XYZ" }]);
+});
+
+await test("student lesson view wires panel below content with heading", async () => {
+  const player = await read("components/student/lesson-player.tsx");
+  assert.match(player, /shouldShowLessonNotesPanel\(lesson\.lesson_type, lesson\.content_text\)/);
+  assert.match(player, /Lesson notes/);
+  assert.match(player, /whitespace-pre-wrap/);
+  // Panel sits after LessonContent and before the header/actions block.
+  const contentIdx = player.indexOf("<LessonContent");
+  const panelIdx = player.indexOf("<LessonNotesPanel");
+  const headerIdx = player.indexOf("Lesson {lessonIndex}");
+  assert.ok(contentIdx < panelIdx && panelIdx < headerIdx);
+  // Text lesson rendering unchanged.
+  assert.match(player, /dangerouslySetInnerHTML=\{\{ __html: lesson\.content_text/);
+});
+
+await test("admin label renamed, save field unchanged", async () => {
+  const editor = await read("components/admin/course-editor.tsx");
+  assert.match(editor, /Text content \(shows below the video for students\)/);
+  assert.doesNotMatch(editor, /Text content \(for text lessons\)/);
+  assert.match(editor, /name="content_text"/);
+});
+
+console.log(`\n${passed} passed`);
+if (process.exitCode) process.exit(process.exitCode);
