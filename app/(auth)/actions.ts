@@ -114,7 +114,7 @@ export async function updatePassword(
 
   const supabase = createClient();
   const { error } = await supabase.auth.updateUser({ password });
-  if (error) return { error: error.message };
+  if (error) { console.error("[auth/reset] update failed", error); return { error: "That reset link may have expired. Request a new one from Forgot password and try again." }; }
 
   const {
     data: { user },

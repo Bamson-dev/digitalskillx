@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { isMissingColumnError, isMissingRelationError } from "@/lib/schema-guard";
 import { formatPostgrestError } from "@/lib/postgrest-error";
+import { deviceLimitError } from "@/lib/auth/login-errors";
 
 /** Default max simultaneous devices for students with paid program access. */
 export const DEFAULT_PAID_MAX_DEVICES = 4;
@@ -155,9 +156,7 @@ export async function assertDeviceLoginAllowed(
         enforced: true,
         activeCount,
         maxDevices,
-        error: `This account is already signed in on ${activeCount} device${
-          activeCount === 1 ? "" : "s"
-        } (limit ${maxDevices}). Sign out another device from Account Security, or ask support to reset your devices.`,
+        error: deviceLimitError(activeCount, maxDevices),
       };
     }
     return { allowed: true, enforced: true, activeCount, maxDevices };

@@ -41,7 +41,7 @@ export function LoginForm({
       <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
         Can&apos;t sign in?{" "}
         <Link href="/forgot-password" className="font-semibold text-brand underline">
-          Forgot password — reset it here
+          Forgot password, reset it here
         </Link>
         . Use the same email from your course-access message.
       </p>
@@ -86,6 +86,14 @@ export function LoginForm({
           ? "Use a magic link instead"
           : "Use email and password instead"}
       </button>
+
+      <p className="text-center text-sm text-muted">
+        Having trouble? Reset your password or contact{" "}
+        <a href="mailto:courses@digitalskillx.com" className="font-medium text-brand hover:underline">
+          courses@digitalskillx.com
+        </a>
+        .
+      </p>
 
       <p className="text-center text-sm text-muted">
         New here?{" "}
