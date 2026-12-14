@@ -26,7 +26,7 @@ export function ResetPasswordForm() {
       setPending(false);
     } catch (err) {
       if (isNextRedirect(err)) return;
-      setError(err instanceof Error ? err.message : "Could not update password.");
+      setError("Could not update your password. Request a new reset link and try again.");
       setPending(false);
     }
   }

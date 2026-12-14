@@ -1,4 +1,5 @@
 import "server-only";
+import { normalizeLoginEmail, studentFacingLoginError } from "@/lib/auth/login-errors";
 import { createAuthOnlyClient } from "@/lib/db/client";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import {
@@ -11,20 +12,6 @@ export type LoginSession = {
   refresh_token: string;
 };
 
-function studentFacingLoginError(message: string) {
-  const normalized = message.trim().toLowerCase();
-  if (
-    normalized.includes("invalid login credentials") ||
-    normalized.includes("user not found") ||
-    normalized.includes("email not found")
-  ) {
-    return "We could not accept that email and password. Use the exact email shown in your DigitalSkillX course-access message, or tap Forgot password to get a fresh login.";
-  }
-  if (normalized.includes("email not confirmed")) {
-    return "Your account exists but the email is not confirmed yet. Use Forgot password to receive a fresh login.";
-  }
-  return message;
-}
 
 export async function runStudentLogin(params: {
   email: string;
@@ -33,7 +20,7 @@ export async function runStudentLogin(params: {
   | { ok: true; session: LoginSession; userId: string; role: string }
   | { ok: false; error: string }
 > {
-  const email = params.email.trim().toLowerCase();
+  const email = normalizeLoginEmail(params.email);
   const password = params.password;
   if (!email || !password) {
     return { ok: false, error: "Email and password are required." };
@@ -43,7 +30,7 @@ export async function runStudentLogin(params: {
 
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
   if (error) return { ok: false, error: studentFacingLoginError(error.message) };
-  if (!data.session) return { ok: false, error: "No session returned from sign-in." };
+  if (!data.session) { console.error("[auth/login] no session returned"); return { ok: false, error: studentFacingLoginError("no session") }; }
 
   try {
     const admin = await createAdminClientAsync();
@@ -62,7 +49,7 @@ export async function runStudentLogin(params: {
     if (existing?.is_suspended) {
       return {
         ok: false,
-        error: "This account has been suspended. Contact support for help.",
+        error: studentFacingLoginError("account suspended"),
       };
     }
 
@@ -102,7 +89,7 @@ export async function runStudentLogin(params: {
     if (verified.is_suspended) {
       return {
         ok: false,
-        error: "This account has been suspended. Contact support for help.",
+        error: studentFacingLoginError("account suspended"),
       };
     }
 
@@ -145,7 +132,7 @@ export async function runStudentLogin(params: {
       },
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not load your profile.";
-    return { ok: false, error: message };
+    console.error("[auth/login] profile load failed", err);
+    return { ok: false, error: studentFacingLoginError(err instanceof Error ? err.message : "") };
   }
 }
