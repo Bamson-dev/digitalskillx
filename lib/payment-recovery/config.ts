@@ -155,19 +155,7 @@ export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
   { step: "followup_3h", afterInitialHours: 24 },
   { step: "help_12h", afterInitialHours: 48 },
-  { step: "reminder_24h", afterInitialHours: 72 },
-  { step: "reminder_48h", afterInitialHours: 96 },
-  { step: "reminder_72h", afterInitialHours: 144 },
-  { step: "reminder_96h", afterInitialHours: 192 },
-  { step: "reminder_120h", afterInitialHours: 240 },
-  { step: "reminder_144h", afterInitialHours: 288 },
-  { step: "reminder_168h", afterInitialHours: 336 },
-  { step: "reminder_192h", afterInitialHours: 384 },
-  { step: "reminder_216h", afterInitialHours: 432 },
-  { step: "reminder_240h", afterInitialHours: 480 },
-  { step: "reminder_264h", afterInitialHours: 528 },
-  { step: "final_288h", afterInitialHours: 576 },
-] as const;
+  ] as const;
 
 export type RecoverySequenceStep = (typeof RECOVERY_SEQUENCE)[number]["step"];
 
