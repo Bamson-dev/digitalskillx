@@ -395,3 +395,6 @@ ${letter.note ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:
 
   return { subject, preview, html };
 }
+LETTERS.initial = { subject: "Did something go wrong?", preview: "Your payment did not go through.", paragraphs: ["I noticed your payment did not go through.", "Did something go wrong at checkout?", "You can complete your payment here: [checkout link]", "Once your payment is confirmed, you will get instant access."], signOff: "Talk soon," };
+LETTERS.followup_3h = { subject: "The real reason your ads are not selling", preview: "It is not your product.", paragraphs: ["Most people think their product is the problem.", "It is not. The real reason ads do not sell is the copy, the creative, the targeting and nobody watching the campaign.", "That is exactly what this fixes. You build an AI ad agent that writes the ad, creates the creative, sets the budget, launches and optimises.", "Complete your payment here: [checkout link]"], signOff: "Talk soon," };
+LETTERS.help_12h = { subject: "Should I keep your spot?", preview: "Last reminder from me.", paragraphs: ["This is my last reminder.", "Should I keep your spot, or should I close this out?", "If you still want in, complete your payment here: [checkout link]", "If not, no problem. I will stop reminding you."], signOff: "Talk soon," };
