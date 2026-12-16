@@ -12,7 +12,7 @@ import {
   recoveryOverview,
   type RecoveryFilters,
 } from "@/lib/payment-recovery/admin-data";
-import { RECOVERY_SEQUENCE } from "@/lib/payment-recovery/config";
+import { USD_RECOVERY_SEQUENCE } from "@/lib/payment-recovery/config";
 import {
   sendBachsAccessTestEmailAction,
   sendTestRecoveryEmailAction,
@@ -103,7 +103,7 @@ export default async function PaymentRecoveryPage({ searchParams }: { searchPara
           </form>
           <form action={sendUsdTestEmailAction} className="flex gap-1">
             <select name="step" defaultValue="initial" className="h-10 rounded-lg border border-app px-2 text-sm" title="USD recovery letter to test">
-              {RECOVERY_SEQUENCE.map((s, i) => (
+              {USD_RECOVERY_SEQUENCE.map((s, i) => (
                 <option key={s.step} value={s.step}>USD Email {i + 1}</option>
               ))}
             </select>

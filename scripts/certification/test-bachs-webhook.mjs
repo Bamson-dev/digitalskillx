@@ -1283,27 +1283,27 @@ await test("USD recovery copy owner-approved and gate defaults OFF", async () =>
   assert.match(tpl, /Owner-approved 2026-12-10/);
   assert.equal(readRecoveryConfig({}).bachsSendingEnabled, false);
   assert.equal(readRecoveryConfig({ BACHS_RECOVERY_SENDING_ENABLED: "1" }).bachsSendingEnabled, true);
-  // Sending hours + daily cap defaults; Nigerian window untouched.
+  // USD sending hours + daily cap defaults; Nigerian quiet hours are separate.
   const cfg = readRecoveryConfig({});
   assert.deepEqual(cfg.bachsSendWindow, { startMinutes: 510, endMinutes: 1200 });
-  assert.deepEqual(cfg.sendWindow, { startMinutes: 510, endMinutes: 1200 });
+  assert.deepEqual(cfg.sendWindow, { startMinutes: 420, endMinutes: 1320 });
   assert.equal(cfg.bachsDailyCap, 50);
   assert.equal(readRecoveryConfig({ BACHS_RECOVERY_DAILY_CAP: "5" }).bachsDailyCap, 5);
 });
 
 /* -------- Final phase: copy, suppression, unsubscribe, cap, alerts -------- */
 
-const { RECOVERY_SEQUENCE, usdRecoveryPaymentUrl, USD_RECOVERY_PAYMENT_PAGE_URL } = await import(
+const { USD_RECOVERY_SEQUENCE, usdRecoveryPaymentUrl, USD_RECOVERY_PAYMENT_PAGE_URL } = await import(
   join(root, "lib/payment-recovery/config.ts")
 );
 const { sendBachsAlert, renderBachsAlert, maskEmail, BACHS_ALERT_RECIPIENT } = await import(
   join(root, "lib/payments/bachs-alerts.ts")
 );
 
-await test("USD copy: all 15 letters, all products, zero banned matches", async () => {
+await test("USD copy and cadence: all 15 letters, all products, zero banned matches", async () => {
   const banned = /₦|\bNGN\b|naira|Paystack|OPay|9067285890|wahala|quick one|—|(^|\s)#\w|founder/i;
   for (const product of BACHS_EXTERNAL_PRODUCTS) {
-    for (const { step } of RECOVERY_SEQUENCE) {
+    for (const { step } of USD_RECOVERY_SEQUENCE) {
       const email = renderUsdRecoveryEmail({
         step, firstName: "Ama", productTitle: product.title,
         amountMinor: product.expectedAmountMinor,
@@ -1342,6 +1342,30 @@ await test("USD copy: all 15 letters, all products, zero banned matches", async 
   // Source-level zero-match over the final copy file.
   const tpl = await read("lib/payment-recovery/templates-usd.ts");
   assert.doesNotMatch(tpl, /₦|\bNGN\b|naira|Paystack|OPay|9067285890|wahala|—/i);
+});
+
+await test("USD recovery retains its full 15-email cadence", async () => {
+  const sim = recoverySim({ sendingEnabled: true });
+  const group = await registerExpired(sim, {
+    checkoutId: "chk_sim_full_usd_sequence",
+    product: MASTERCLASS,
+    email: "usd.sequence@example.com",
+    name: "Udo",
+  });
+  for (let i = 0; i < USD_RECOVERY_SEQUENCE.length; i++) {
+    group.next_message_at = new Date(sim.clock.now - 1000).toISOString();
+    await recoveryEngine.processDueMessages(sim.db, sim.deps);
+    if (i < USD_RECOVERY_SEQUENCE.length - 1) {
+      const currentOffset = USD_RECOVERY_SEQUENCE[i].afterInitialHours;
+      const nextOffset = USD_RECOVERY_SEQUENCE[i + 1].afterInitialHours;
+      sim.clock.now += (nextOffset - currentOffset) * 60 * 60 * 1000;
+    }
+  }
+  assert.deepEqual(
+    sim.calls.emails.map((email) => email.tags.find((tag) => tag.name === "step")?.value),
+    USD_RECOVERY_SEQUENCE.map(({ step }) => step),
+  );
+  assert.equal(group.recovery_status, "completed");
 });
 
 async function registerExpired(sim, { checkoutId, product, email, name }) {

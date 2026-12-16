@@ -88,7 +88,7 @@ export type RecoveryConfig = {
   enabled: boolean;
   failedDelayMs: number;
   abandonedDelayMs: number;
-  /** Hours after the first email for emails 2..15. Fixed schedule, see RECOVERY_SEQUENCE. */
+  /** Hours after the first email for NGN emails 2 and 3. */
   sequenceOffsetsMs: number[];
   /** Minimum gap between two emails, so overdue sends after downtime never burst. */
   minGapMs: number;
@@ -110,8 +110,8 @@ export type RecoveryConfig = {
    */
   bachsSendingEnabled: boolean;
   /**
-   * USD (Bachs) sending window (Africa/Lagos minutes). Defaults to the
-   * same 08:30-20:00 window as the Nigerian sequence; override with
+   * USD (Bachs) sending window (Africa/Lagos minutes). Defaults to
+   * 08:30-20:00; override with
    * BACHS_RECOVERY_WINDOW_START_MINUTES / _END_MINUTES without touching
    * Nigerian settings.
    */
@@ -141,21 +141,33 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /**
- * Fifteen emails for one incomplete order, spread over about 24 days from
- * the first recovery email (Email 1 itself goes out one hour after the
- * failed/abandoned checkout — see the delay defaults in readRecoveryConfig).
- * Hours count from the first recovery email: Emails 2–15 land on days
- * 1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22 and 24, clamped into the
- * Lagos sending window, so "next morning" emails arrive in the morning.
- * Step names are stored in payment_recovery_messages and are unchanged
- * from the previous schedule (they are internal identifiers only), so
- * groups already mid-sequence keep their position by name (see engine.ts).
+ * Nigerian recovery has three emails: 30 minutes after failure, then 24 and
+ * 48 hours after the first email. Follow-ups are clamped to the Lagos window.
  */
 export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
   { step: "followup_3h", afterInitialHours: 24 },
   { step: "help_12h", afterInitialHours: 48 },
-  ] as const;
+] as const;
+
+/** The international Bachs cadence is unchanged by the shorter NGN sequence. */
+export const USD_RECOVERY_SEQUENCE = [
+  { step: "initial", afterInitialHours: 0 },
+  { step: "followup_3h", afterInitialHours: 24 },
+  { step: "help_12h", afterInitialHours: 48 },
+  { step: "reminder_24h", afterInitialHours: 72 },
+  { step: "reminder_48h", afterInitialHours: 96 },
+  { step: "reminder_72h", afterInitialHours: 144 },
+  { step: "reminder_96h", afterInitialHours: 192 },
+  { step: "reminder_120h", afterInitialHours: 240 },
+  { step: "reminder_144h", afterInitialHours: 288 },
+  { step: "reminder_168h", afterInitialHours: 336 },
+  { step: "reminder_192h", afterInitialHours: 384 },
+  { step: "reminder_216h", afterInitialHours: 432 },
+  { step: "reminder_240h", afterInitialHours: 480 },
+  { step: "reminder_264h", afterInitialHours: 528 },
+  { step: "final_288h", afterInitialHours: 576 },
+] as const;
 
 export type RecoverySequenceStep = (typeof RECOVERY_SEQUENCE)[number]["step"];
 
@@ -167,7 +179,7 @@ const LAGOS_OFFSET_MS = HOUR; // Africa/Lagos is UTC+1 all year, no DST.
  */
 export function clampToSendWindow(
   ms: number,
-  window: { startMinutes: number; endMinutes: number } = { startMinutes: 8 * 60 + 30, endMinutes: 20 * 60 },
+  window: { startMinutes: number; endMinutes: number } = { startMinutes: 7 * 60, endMinutes: 22 * 60 },
 ) {
   const local = ms + LAGOS_OFFSET_MS;
   const dayStart = Math.floor(local / (24 * HOUR)) * 24 * HOUR;
@@ -183,16 +195,16 @@ export function readRecoveryConfig(
 ): RecoveryConfig {
   return {
     enabled: flag(env, "PAYMENT_RECOVERY_ENABLED", false),
-    // Email 1 goes out one hour after the failed payment / abandoned
-    // checkout (owner-approved schedule, December 2026). Env vars can
+    // Email 1 goes out 30 minutes after the failed payment / abandoned
+    // checkout. Env vars can
     // still override both delays in production.
-    failedDelayMs: num(env, "PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES", 60) * MIN,
-    abandonedDelayMs: num(env, "PAYMENT_RECOVERY_ABANDONED_DELAY_MINUTES", 60) * MIN,
+    failedDelayMs: num(env, "PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES", 30) * MIN,
+    abandonedDelayMs: num(env, "PAYMENT_RECOVERY_ABANDONED_DELAY_MINUTES", 30) * MIN,
     sequenceOffsetsMs: RECOVERY_SEQUENCE.map((s) => s.afterInitialHours * HOUR),
     minGapMs: num(env, "PAYMENT_RECOVERY_MIN_GAP_MINUTES", 120) * MIN,
     sendWindow: {
-      startMinutes: num(env, "PAYMENT_RECOVERY_WINDOW_START_MINUTES", 8 * 60 + 30),
-      endMinutes: num(env, "PAYMENT_RECOVERY_WINDOW_END_MINUTES", 20 * 60),
+      startMinutes: num(env, "PAYMENT_RECOVERY_WINDOW_START_MINUTES", 7 * 60),
+      endMinutes: num(env, "PAYMENT_RECOVERY_WINDOW_END_MINUTES", 22 * 60),
     },
     expireAfterFinalMs: 7 * 24 * HOUR,
     verifyIntervalMs: num(env, "PAYMENT_RECOVERY_VERIFY_INTERVAL_MINUTES", 5) * MIN,

@@ -16,7 +16,7 @@ const ts = (rel) => pathToFileURL(join(root, rel)).href;
 const src = (rel) => readFileSync(join(root, rel), "utf8");
 
 const engine = await import(ts("lib/payment-recovery/engine.ts"));
-const { readRecoveryConfig, formatNaira } = await import(ts("lib/payment-recovery/config.ts"));
+const { readRecoveryConfig, formatNaira, clampToSendWindow } = await import(ts("lib/payment-recovery/config.ts"));
 const { classifyVerification } = await import(ts("lib/payment-recovery/status.ts"));
 const { verifySvixSignature } = await import(ts("lib/payment-recovery/svix.ts"));
 const { computeRecoveryAnalytics } = await import(ts("lib/payment-recovery/analytics.ts"));
@@ -183,8 +183,8 @@ function harness({ verify, product, enabled = true, env } = {}) {
 async function failThenEmail(h) {
   h.advance(10 * MIN);
   await h.cycle(); // Paystack confirms failure
-  h.advance(61 * MIN);
-  await h.cycle(); // initial email after the one hour delay
+  h.advance(31 * MIN);
+  await h.cycle(); // initial email after the 30-minute delay
   assert.equal(h.calls.emails.length, 1);
 }
 
@@ -221,29 +221,28 @@ await test("1. successful payment: fulfils once, no recovery email", async () =>
   assert.equal(h.calls.emails.length, 0, "no recovery email");
 });
 
-await test("2. confirmed failed payment: Email 1 one hour later — approved letter, payment page link and WhatsApp footer", async () => {
+await test("2. confirmed failed payment: Email 1 after 30 minutes — approved letter, payment page link and WhatsApp footer", async () => {
   const h = harness({ verify: () => ok("failed", { gatewayResponse: "Declined" }) });
   await h.start("ref_fail");
   h.advance(10 * MIN);
   await h.cycle();
   assert.equal(h.group().payment_status, "failed");
   assert.equal(h.calls.emails.length, 0, "not sent at the moment of failure");
-  h.advance(59 * MIN);
+  h.advance(29 * MIN);
   await h.cycle();
-  assert.equal(h.calls.emails.length, 0, "not before the one hour delay");
-  h.advance(2 * MIN);
+  assert.equal(h.calls.emails.length, 0, "not before the 30-minute delay");
+  h.advance(1 * MIN);
   await h.cycle();
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
-  assert.equal(e.subject, "You were one step away");
-  assert.match(e.html, /Your AI ad agent is ready\. Let me help you finish\./, "hidden preheader carries the preview text");
+  assert.equal(e.subject, "Did something go wrong?");
+  assert.match(e.html, /Your payment did not go through\./, "hidden preheader carries the preview text");
   assert.match(e.html, /Hey Ada,/);
-  assert.match(e.html, /You were right there\./);
-  assert.match(e.html, /refund your 14,999 in full/);
+  assert.match(e.html, /Did something go wrong at checkout\?/);
   assert.match(e.html, /complete your payment here/);
   assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment section links to the WordPress payment page");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
-  assert.match(e.html, /See you inside,<br\/>Bamidele/);
+  assert.match(e.html, /Talk soon,<br\/>Bamidele/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
   assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team/, "the old shell blocks are gone");
   assert.match(e.html, /Questions\? Message me here/);
@@ -547,57 +546,46 @@ await test("12. security: signatures, secrets, admin guards, server-side price",
 
 const lagosHour = (ms) => ((new Date(ms).getUTCHours() + 1) % 24) + new Date(ms).getUTCMinutes() / 60;
 
-await test("fifteen emails over about twenty-four days, simulated clock, Lagos quiet hours", async () => {
-  const h = harness({ verify: () => ok("failed"), env: { PAYMENT_RECOVERY_WINDOW_START_MINUTES: "510", PAYMENT_RECOVERY_WINDOW_END_MINUTES: "1200" } });
-  await h.start("ref_seven");
-  const t0 = h.now();
+await test("three NGN emails at 30m, 24h and 48h, inside Lagos 07:00-22:00 send window", async () => {
+  const h = harness({ verify: () => ok("failed") });
+  await h.start("ref_three");
+  h.advance(10 * MIN);
+  await h.cycle();
+  const failedAt = h.now();
   const sentAt = [];
-  for (let i = 0; i < 36 * 24 * 12; i++) {
+  for (let i = 0; i < 4 * 24 * 12; i++) {
     const before = h.calls.emails.length;
     await h.cycle();
     if (h.calls.emails.length > before) sentAt.push(h.now());
     h.advance(5 * MIN);
   }
-  assert.equal(h.calls.emails.length, 15, "exactly fifteen emails");
+  assert.equal(h.calls.emails.length, 3, "exactly three NGN emails");
   // The queued steps, in order, straight from the message rows.
   const steps = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
-  assert.deepEqual(steps, [
-    "initial", "followup_3h", "help_12h", "reminder_24h", "reminder_48h",
-    "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h",
-    "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h",
-    "reminder_264h", "final_288h",
-  ]);
+  assert.deepEqual(steps, ["initial", "followup_3h", "help_12h"]);
   const subjects = h.calls.emails.map((e) => e.subject);
-  assert.equal(new Set(subjects).size, 15, "fifteen distinct subjects");
   assert.deepEqual(subjects, [
-    "You were one step away",
-    "Did your payment go through?",
-    "2,620 naira ad. 220,000 naira sale.",
-    "\"But will this work for MY business?\"",
-    "Stop paying people who do not deliver",
-    "The fear nobody talks about",
-    "What waiting is really costing you",
-    "Over 74 million naira in 30 days",
-    "I am giving you over 295,000 naira in bonuses",
-    "Become the person people ask, \"Who runs your ads?\"",
-    "If it does not work, you do not pay",
-    "Your last questions, answered",
-    "520,000 naira of value for 14,999",
-    "I do not want you to look back and wonder",
-    "Should I close your file?",
+    "Did something go wrong?",
+    "The real reason your ads are not selling",
+    "Should I keep your spot?",
   ]);
-  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 15, "fifteen distinct bodies");
+  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 3, "three distinct bodies");
   const keys = h.calls.emails.map((e) => e.idempotencyKey);
-  assert.equal(new Set(keys).size, 15, "unique idempotency key per message");
-  const offsetsH = [0, 24, 48, 72, 96, 144, 192, 240, 288, 336, 384, 432, 480, 528, 576];
+  assert.equal(new Set(keys).size, 3, "unique idempotency key per message");
+  const offsetsH = [0, 24, 48];
   const first = sentAt[0];
-  assert.ok(first - t0 >= 60 * MIN && first - t0 < 75 * MIN, "first email about one hour after verified failure");
+  assert.ok(first - failedAt >= 30 * MIN && first - failedAt < 35 * MIN, "first email 30 minutes after the verified failure");
   sentAt.forEach((at, i) => {
-    assert.ok(at - first >= offsetsH[i] * HOUR - 5 * MIN, `email ${i + 1} not earlier than its offset`);
+    const offsetMs = offsetsH[i] * HOUR;
+    assert.ok(at - first >= offsetMs && at - first < offsetMs + 5 * MIN, `email ${i + 1} sent at its configured offset`);
     const hr = lagosHour(at);
-    assert.ok(hr >= 8.5 && hr < 20, `email ${i + 1} inside the Lagos window (${hr})`);
+    assert.ok(hr >= 7 && hr < 22, `email ${i + 1} inside the Lagos window (${hr})`);
     if (i) assert.ok(at - sentAt[i - 1] >= 2 * HOUR, "minimum spacing");
   });
+  assert.deepEqual(readRecoveryConfig({}).sendWindow, { startMinutes: 7 * 60, endMinutes: 22 * 60 });
+  assert.deepEqual(readRecoveryConfig({}).bachsSendWindow, { startMinutes: 8 * 60 + 30, endMinutes: 20 * 60 }, "USD sending window is unchanged");
+  assert.equal(clampToSendWindow(Date.parse("2026-11-24T05:30:00Z")), Date.parse("2026-11-24T06:00:00Z"), "06:30 Lagos waits for 07:00");
+  assert.equal(clampToSendWindow(Date.parse("2026-11-24T21:30:00Z")), Date.parse("2026-11-25T06:00:00Z"), "22:30 Lagos waits until 07:00 next day");
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
   // Every email is the plain approved letter: the payment section linking
   // to the WordPress payment page at the CTA, Bamidele sign-off, WhatsApp
@@ -619,63 +607,31 @@ await test("fifteen emails over about twenty-four days, simulated clock, Lagos q
     assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY TO OUR ACCOUNT|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team|images\/recovery/, `email ${i + 1} has no old shell blocks or result images`);
   }
   assert.match(h.calls.emails[0].html, /Hey Ada,/);
-  assert.match(h.calls.emails[0].html, /Your AI ad agent is ready\. Let me help you finish\./, "email 1 preheader");
-  assert.match(h.calls.emails[2].html, /Chidera reported running an ad that cost 2,620 naira/, "email 3 keeps Chidera's story exactly");
-  assert.match(h.calls.emails[2].html, /P\.S\. Use bank transfer so nothing stops you this time/, "email 3 keeps its P.S.");
-  assert.match(h.calls.emails[2].html, /Chidera&#39;s result is Chidera&#39;s/, "email 3 disclaimer after the sign-off");
-  assert.match(h.calls.emails[4].html, /1,026,014\.50 available to withdraw/, "email 5 keeps Bimpe's number exactly");
-  assert.match(h.calls.emails[7].html, /74,103,100 naira in revenue/, "email 8 keeps the dashboard number exactly");
-  assert.match(h.calls.emails[14].html, /This is the last email I will send you about the masterclass/);
-  assert.match(h.calls.emails[14].html, /See you inside, I hope,<br\/>Bamidele/, "email 15 has its own sign-off");
-  assert.equal(h.group().payment_status, "expired");
-  assert.equal(h.group().is_open, false);
+  assert.match(h.calls.emails[0].html, /Your payment did not go through\./, "email 1 preheader");
+  assert.match(h.calls.emails[1].html, /The real reason ads do not sell is the copy/, "email 2 copy");
+  assert.match(h.calls.emails[2].html, /This is my last reminder\./, "email 3 is the final reminder");
+  assert.equal(h.group().recovery_status, "completed");
+  assert.equal(h.group().is_open, true, "completed groups remain open through the expiry grace period");
 });
 
-await test("in-flight groups from the seven-email sequence transition without repeats or restarts", async () => {
-  // Scenario A: a group that had reached reminder_48h under the old sequence
-  // continues at reminder_72h and runs to final_288h — no step repeated, the
-  // initial email never re-sent.
-  const h = harness({ verify: () => ok("failed") });
-  await h.start("ref_mid15");
-  await failThenEmail(h);
-  const g = h.group();
-  const sentSteps = ["initial", "followup_3h", "help_12h", "reminder_24h", "reminder_48h"];
-  for (const step of sentSteps.slice(1)) {
-    h.db.t("payment_recovery_messages").push({ id: `seed_${step}`, group_id: g.id, step, manual_seq: 0, status: "sent", to_email: g.customer_email });
-  }
-  Object.assign(g, {
-    last_email_step: "reminder_48h",
-    emails_sent: 5,
-    recovery_status: "in_progress",
-    next_message_at: new Date(h.now()).toISOString(),
-  });
-  const before = h.calls.emails.length;
-  for (let i = 0; i < 400 && h.calls.emails.length < before + 10; i++) {
+await test("in-flight NGN groups at or past help_12h complete without more emails", async () => {
+  for (const lastStep of ["help_12h", "reminder_24h", "reminder_48h", "final_120h"]) {
+    const h = harness({ verify: () => ok("failed") });
+    await h.start(`ref_legacy_${lastStep}`);
+    await failThenEmail(h);
+    const g = h.group();
+    Object.assign(g, {
+      last_email_step: lastStep,
+      emails_sent: 3,
+      recovery_status: "in_progress",
+      next_message_at: new Date(h.now()).toISOString(),
+    });
+    const before = h.calls.emails.length;
     await h.cycle();
-    h.advance(3 * HOUR);
+    assert.equal(h.calls.emails.length, before, `${lastStep} group receives no more emails`);
+    assert.equal(g.recovery_status, "completed", `${lastStep} group transitions to completed`);
+    assert.ok(g.next_message_at, "completed group retains its expiry time");
   }
-  const continued = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
-  assert.deepEqual(continued, [...sentSteps, "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h", "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h", "reminder_264h", "final_288h"]);
-  assert.equal(h.calls.emails.length, before + 10, "ten more emails, none repeated");
-  assert.equal(h.calls.emails[before].subject, "The fear nobody talks about", "resumes at the new step 6");
-
-  // Scenario B: a group that already received the old final email
-  // (last_email_step final_120h) never restarts the sequence.
-  const h2 = harness({ verify: () => ok("failed") });
-  await h2.start("ref_legacyfinal");
-  await failThenEmail(h2);
-  const g2 = h2.group();
-  Object.assign(g2, {
-    last_email_step: "final_120h",
-    emails_sent: 7,
-    recovery_status: "in_progress",
-    next_message_at: new Date(h2.now()).toISOString(),
-  });
-  await h2.cycle();
-  h2.advance(24 * HOUR);
-  await h2.cycle();
-  assert.equal(h2.calls.emails.length, 1, "no further email after the legacy final step");
-  assert.equal(g2.recovery_status, "completed", "legacy-final group completes instead of restarting");
 });
 
 await test("after downtime overdue emails are spaced, never sent together", async () => {
@@ -735,8 +691,8 @@ await test("opt-out stops reminders; already-paid elsewhere closes the order wit
 await test("feature switch, config defaults and naira formatting", async () => {
   const cfg = readRecoveryConfig({});
   assert.equal(cfg.enabled, false, "off by default");
-  assert.equal(cfg.failedDelayMs, 60 * MIN);
-  assert.equal(cfg.abandonedDelayMs, 60 * MIN);
+  assert.equal(cfg.failedDelayMs, 30 * MIN);
+  assert.equal(cfg.abandonedDelayMs, 30 * MIN);
   assert.equal(readRecoveryConfig({ PAYMENT_RECOVERY_ENABLED: "true" }).enabled, true);
   assert.equal(formatNaira(PRICE), "₦14,999");
   assert.match(src("app/api/cron/payment-recovery/route.ts"), /deps\.config\.enabled/);
@@ -777,10 +733,10 @@ await test("Payment Page failures and abandons are pulled into recovery, other a
   assert.equal(h.calls.emails[0].to, "page.buyer@example.com");
 });
 
-await test("abandoned Payment Page rows retain their original timestamp and are eligible after 60 minutes", async () => {
+await test("abandoned Payment Page rows retain their original timestamp and are eligible after 30 minutes", async () => {
   const { registerPulledRows } = await import(ts("lib/payment-recovery/page-pull-core.ts"));
   const h = harness({ verify: () => ok("abandoned") });
-  const createdAt = new Date(h.now() - 75 * MIN).toISOString();
+  const createdAt = new Date(h.now() - 31 * MIN).toISOString();
   const result = await registerPulledRows(h.db, h.deps, [{
     reference: "T_ABANDONED_PAGE",
     status: "abandoned",
@@ -794,7 +750,7 @@ await test("abandoned Payment Page rows retain their original timestamp and are 
   assert.equal(result.registered, 1);
   assert.equal(h.db.t("payment_recovery_attempts")[0].created_at, createdAt);
   await h.cycle();
-  assert.equal(h.calls.emails.length, 1, "verified abandoned Payment Page attempt over 60 minutes old is recovered in this cycle");
+  assert.equal(h.calls.emails.length, 1, "verified abandoned Payment Page attempt over 30 minutes old is recovered in this cycle");
   assert.equal(h.calls.emails[0].to, "abandoned.page@example.com");
 });
 
@@ -1308,7 +1264,7 @@ await test("admin test-send: Email 1 to the owner only, WP payment link + tokeni
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
   assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
-  assert.equal(e.subject, "You were one step away");
+  assert.equal(e.subject, "Did something go wrong?");
   assert.match(e.html, /Hey Bamidele,/);
   // The payment link is the WordPress recovery payment page — the same
   // link every sequence email carries. The opt-out stays the real
@@ -1366,7 +1322,7 @@ await test("admin test-send: Email 1 to the owner only, WP payment link + tokeni
   assert.equal(after.next_message_at, null, "test group never gets a scheduled send time");
 });
 
-await test("render smoke: manual renders Email 1, legacy finals render Email 15, previews returned", async () => {
+await test("render smoke: manual renders Email 1, legacy finals render the final letter, previews returned", async () => {
   const { renderRecoveryEmail } = await import(ts("lib/payment-recovery/templates.ts"));
   const base = {
     firstName: "Ada", productTitle: "AI Ads Automation Masterclass", amountKobo: PRICE,
@@ -1374,8 +1330,8 @@ await test("render smoke: manual renders Email 1, legacy finals render Email 15,
     optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=abc", reason: "abandoned",
   };
   const manual = renderRecoveryEmail({ ...base, step: "manual" });
-  assert.equal(manual.subject, "You were one step away");
-  assert.equal(manual.preview, "Your AI ad agent is ready. Let me help you finish.");
+  assert.equal(manual.subject, "Did something go wrong?");
+  assert.equal(manual.preview, "Your payment did not go through.");
   // Payment section at the CTA: one paragraph linking to the WP page.
   assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, "payment section carries the WP payment URL and the full sentence");
   assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");

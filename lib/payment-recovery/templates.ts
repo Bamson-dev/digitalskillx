@@ -1,7 +1,6 @@
 /**
- * Recovery email templates — the fifteen owner-approved letters
- * ("AI Ads Automation Masterclass — Abandoned-Checkout Recovery and
- * Follow-Up Sequence", approved December 2026).
+ * Recovery email templates. The Nigerian scheduler sends only initial,
+ * followup_3h and help_12h; older letters remain renderable for legacy rows.
  *
  * Each email is rendered as a plain personal letter: "Hey {firstName},"
  * greeting, the letter's paragraphs exactly as written, and Bamidele's
