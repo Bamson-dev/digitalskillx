@@ -9,6 +9,7 @@
 import {
   RECOVERY_PAYMENT_PAGE_URL,
   RECOVERY_SEQUENCE,
+  USD_RECOVERY_SEQUENCE,
   RECOVERY_TEST_COURSE_ID,
   RECOVERY_TEST_GROUP_EMAIL,
   RECOVERY_TEST_RECIPIENT,
@@ -340,7 +341,7 @@ export async function registerCheckoutAttempt(
   // First Paystack verification is deliberately NOT tied to the email
   // delays: an attempt is first verified 10 minutes after capture, so a
   // success is fulfilled promptly and a failure/abandon is confirmed in
-  // time for Email 1 to go out one hour after that confirmation
+  // time for Email 1 to go out 30 minutes after that confirmation
   // (afterTerminal adds the configured delay to the terminal moment).
   const firstVerify = now + Math.min(deps.config.failedDelayMs, deps.config.abandonedDelayMs, 10 * 60_000);
   const attempt = await db.from("payment_recovery_attempts").insert({
@@ -795,21 +796,24 @@ export async function reconcileAttempts(db: Db, deps: RecoveryDeps, limit?: numb
 /* Email sequence                                                            */
 /* ------------------------------------------------------------------------ */
 
-function sequenceIndex(step: string | null | undefined) {
-  if (!step || step === "manual") return step === "manual" ? 0 : -1;
-  if (step === "final_48h") return 4; // legacy three-email sequence
-  // Legacy final step of the seven-email sequence. Those groups were told
-  // reminders had ended, so treat the step as sequence-complete: the next
-  // lookup returns null instead of restarting the fifteen-email sequence.
-  if (step === "final_120h") return RECOVERY_SEQUENCE.length - 1;
-  return RECOVERY_SEQUENCE.findIndex((s) => s.step === step);
+function sequenceFor(group?: Pick<Group, "provider">) {
+  return group?.provider === "bachs" ? USD_RECOVERY_SEQUENCE : RECOVERY_SEQUENCE;
 }
 
-/** Next email in the fifteen-email sequence, or null after the last one. */
-function nextStep(group: Group, _cfg: RecoveryConfig): RecoveryStep | null {
+function sequenceIndex(step: string | null | undefined, group?: Pick<Group, "provider">) {
+  const sequence = sequenceFor(group);
+  if (!step) return -1;
+  if (step === "manual") return 0;
+  if (step === "final_48h" || step === "final_120h") return sequence.length - 1;
+  return sequence.findIndex((s) => s.step === step);
+}
+
+/** Next email in this provider's sequence, or null after its final step. */
+function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
-  const idx = sequenceIndex(group.last_email_step);
-  const next = RECOVERY_SEQUENCE[Math.max(idx, 0) + 1];
+  const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
+  if (idx < 0) return null;
+  const next = sequenceFor(group)[idx + 1];
   return next ? next.step : null;
 }
 
@@ -818,8 +822,12 @@ function nextStep(group: Group, _cfg: RecoveryConfig): RecoveryStep | null {
  * than minGap after now, and always inside the Lagos sending window.
  */
 function scheduleAfter(step: RecoveryStep, initialSentMs: number, sentMs: number, cfg: RecoveryConfig, group?: Pick<Group, "provider">) {
-  const idx = Math.max(sequenceIndex(step), 0);
-  const nextOffset = cfg.sequenceOffsetsMs[idx + 1];
+  const sequence = sequenceFor(group);
+  const idx = Math.max(sequenceIndex(step, group), 0);
+  const nextStep = sequence[idx + 1];
+  const nextOffset = group?.provider === "bachs"
+    ? (nextStep ? nextStep.afterInitialHours * 3_600_000 : undefined)
+    : cfg.sequenceOffsetsMs[idx + 1];
   if (nextOffset === undefined) return null;
   const due = Math.max(initialSentMs + nextOffset, sentMs + cfg.minGapMs);
   return clampToSendWindow(due, group ? sendWindowFor(group, cfg) : cfg.sendWindow);
@@ -1109,7 +1117,7 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
       }
     }
 
-    const step = nextStep(group, deps.config);
+    const step = nextStep(group);
     if (!step) {
       await updateGroup(db, group.id, { recovery_status: "completed", next_message_at: iso(now + deps.config.expireAfterFinalMs) }, now);
       continue;
@@ -1613,7 +1621,7 @@ export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step:
   if (USD_RECOVERY_TEST_RECIPIENT !== "bamzonline1@gmail.com") {
     return { ok: false as const, error: "USD test recipient is not the owner's address. Refusing to send." };
   }
-  const valid = RECOVERY_SEQUENCE.some((s) => s.step === step);
+  const valid = USD_RECOVERY_SEQUENCE.some((s) => s.step === step);
   if (!valid) return { ok: false as const, error: `Unknown USD recovery step: ${step}` };
   let group: Group;
   try {

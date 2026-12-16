@@ -23,14 +23,14 @@ USD learning-path certificate checkout is not captured by this recovery flow.
    - Imports eligible failed and abandoned Paystack Payment Page records.
    - Verifies pending references directly with Paystack.
    - Treats `success` as paid only when the amount and currency match the saved checkout.
-   - Sends the first recovery email about 10 minutes after a confirmed failure, or after the 30-minute abandonment window and verification.
+   - Sends the first recovery email 30 minutes after a confirmed failure, or once an abandoned checkout has been inactive for 30 minutes and verified.
    - Leaves pending, ongoing, processing and unreachable transactions unresolved. It does not email while payment remains active.
    - Closes a group after verified payment and cancels the remaining sequence.
    - A payment is recorded only from verified Paystack evidence: a non-empty transaction reference, a verified successful status, and an amount/currency match. `markGroupPaid` refuses a Paystack close without a reference.
    - If the customer already owns the product outside the group (a prior successful transaction or an enrollment, matched by `isAlreadyPaid`), the group is closed as `closed_already_owned` instead: recovery email stops, but the group's `payment_status` keeps the status Paystack verified for its own attempts, no `paid`/`recovered` event is written, and analytics never count the close as a recovered order or revenue.
 4. Paystack `charge.success` webhooks remain the immediate success signal. Payment Page purchases continue through the existing external fulfilment and access-email flow. Recovery reconciliation provides a second check for Payment Page attempts already imported.
 5. Every recovery email includes a new Paystack retry link. Opening the link only displays the order. The buyer must press the button before the system creates a fresh transaction reference. Before retry, the server reloads the current price from the course, bundle, offer, digital product or certificate record. The browser and stored recovery amount never determine the Paystack charge.
-6. The sequence sends at most fifteen emails over twelve days. Each message has an idempotency key. Emails only send between 08:30 and 20:00 Africa/Lagos, with at least two hours between sends. Payment, opt-out, bounce, complaint and suppression stop the sequence.
+6. The Nigerian sequence sends exactly three emails: 30 minutes after confirmed failure, or after an abandoned checkout has been inactive for 30 minutes and verified; follow-ups are 24 and 48 hours after the first email. Sends are limited to 07:00-22:00 Africa/Lagos, with at least two hours between messages. In-flight groups that have already reached `help_12h` or a later legacy step complete without further emails. USD (Bachs) keeps its separate 15-email cadence and 08:30-20:00 Lagos window. Each message has an idempotency key. Payment, opt-out, bounce, complaint and suppression stop the sequence.
 7. The Resend webhook records delivery, delay, bounce, complaint, failure and suppression events.
 
 ## Customer payment options
@@ -85,11 +85,11 @@ The scheduler waits for the local health check, runs a cycle and then continues 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PAYMENT_RECOVERY_FORCE_DISABLED` | `false` | Set to `true` to pause recovery |
-| `PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES` | `10` | Delay after confirmed failure |
+| `PAYMENT_RECOVERY_FIRST_FAILED_DELAY_MINUTES` | `30` | Delay after confirmed failure |
 | `PAYMENT_RECOVERY_ABANDONED_DELAY_MINUTES` | `30` | Inactivity before abandonment |
 | `PAYMENT_RECOVERY_MIN_GAP_MINUTES` | `120` | Minimum spacing between emails |
-| `PAYMENT_RECOVERY_WINDOW_START_MINUTES` | `510` | Start of email window, Lagos time |
-| `PAYMENT_RECOVERY_WINDOW_END_MINUTES` | `1200` | End of email window, Lagos time |
+| `PAYMENT_RECOVERY_WINDOW_START_MINUTES` | `420` | Start of email window, Lagos time |
+| `PAYMENT_RECOVERY_WINDOW_END_MINUTES` | `1320` | End of email window, Lagos time |
 | `PAYMENT_RECOVERY_VERIFY_INTERVAL_MINUTES` | `5` | Base re-verification interval |
 | `PAYMENT_RECOVERY_BATCH_LIMIT` | `40` | Maximum attempts and emails per run |
 | `PAYMENT_RECOVERY_ENABLED` | Managed at startup | Enables only after migration and integration checks pass |
