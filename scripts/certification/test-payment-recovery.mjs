@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Payment recovery: failed and abandoned Paystack checkout recovery.
+ * Payment recovery (exact 3-email): failed and abandoned Paystack checkout recovery.
  * Runs the real engine against an in-memory query fake with the current
  * recovery-group product identity and uniqueness rules.
  * Run: npm run test:payment-recovery
