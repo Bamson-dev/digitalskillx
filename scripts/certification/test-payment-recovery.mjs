@@ -235,14 +235,14 @@ await test("2. confirmed failed payment: Email 1 after 30 minutes — approved l
   await h.cycle();
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
-  assert.equal(e.subject, "Did something go wrong?");
-  assert.match(e.html, /Your payment did not go through\./, "hidden preheader carries the preview text");
-  assert.match(e.html, /Hey Ada,/);
-  assert.match(e.html, /Did something go wrong at checkout\?/);
+  assert.equal(e.subject, "Ada, did something go wrong?");
+  assert.match(e.html, /Your payment didn&#39;t go through\. Here&#39;s how to finish in a minute\./, "hidden preheader carries the preview text");
+  assert.match(e.html, /Hi Ada,/);
+  assert.match(e.html, /I noticed you started paying for/);
   assert.match(e.html, /complete your payment here/);
   assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment section links to the WordPress payment page");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
-  assert.match(e.html, /Talk soon,<br\/>Bamidele/);
+  assert.match(e.html, /Bamidele<\/p>/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
   assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team/, "the old shell blocks are gone");
   assert.match(e.html, /Questions\? Message me here/);
@@ -565,9 +565,9 @@ await test("three NGN emails at 30m, 24h and 48h, inside Lagos 07:00-22:00 send 
   assert.deepEqual(steps, ["initial", "followup_3h", "help_12h"]);
   const subjects = h.calls.emails.map((e) => e.subject);
   assert.deepEqual(subjects, [
-    "Did something go wrong?",
-    "The real reason your ads are not selling",
-    "Should I keep your spot?",
+    "Ada, did something go wrong?",
+    "the real reason your ads aren't selling",
+    "should I keep your spot?",
   ]);
   assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 3, "three distinct bodies");
   const keys = h.calls.emails.map((e) => e.idempotencyKey);
@@ -606,10 +606,10 @@ await test("three NGN emails at 30m, 24h and 48h, inside Lagos 07:00-22:00 send 
     assert.doesNotMatch(e.html, /Prefer a direct transfer/, `email ${i + 1} footer no longer carries the old transfer line`);
     assert.doesNotMatch(e.html, /PAY ONLINE|OR PAY DIRECTLY TO OUR ACCOUNT|NEED HELP\? CONTACT US ON WHATSAPP|COMPLETE MY PAYMENT|The DigitalSkillX Team|images\/recovery/, `email ${i + 1} has no old shell blocks or result images`);
   }
-  assert.match(h.calls.emails[0].html, /Hey Ada,/);
-  assert.match(h.calls.emails[0].html, /Your payment did not go through\./, "email 1 preheader");
-  assert.match(h.calls.emails[1].html, /The real reason ads do not sell is the copy/, "email 2 copy");
-  assert.match(h.calls.emails[2].html, /This is my last reminder\./, "email 3 is the final reminder");
+  assert.match(h.calls.emails[0].html, /Hi Ada,/);
+  assert.match(h.calls.emails[0].html, /finish in a minute/, "email 1 preheader");
+  assert.match(h.calls.emails[1].html, /More than 190 people have already joined/, "email 2 copy");
+  assert.match(h.calls.emails[2].html, /This is my last email about the AI Ads Automation Masterclass/, "email 3 is the final reminder");
   assert.equal(h.group().recovery_status, "completed");
   assert.equal(h.group().is_open, true, "completed groups remain open through the expiry grace period");
 });
@@ -1264,8 +1264,8 @@ await test("admin test-send: Email 1 to the owner only, WP payment link + tokeni
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
   assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
-  assert.equal(e.subject, "Did something go wrong?");
-  assert.match(e.html, /Hey Bamidele,/);
+  assert.equal(e.subject, "Bamidele, did something go wrong?");
+  assert.match(e.html, /Hi Bamidele,/);
   // The payment link is the WordPress recovery payment page — the same
   // link every sequence email carries. The opt-out stays the real
   // tokenised URL for the test group.
@@ -1330,8 +1330,8 @@ await test("render smoke: manual renders Email 1, legacy finals render the final
     optOutUrl: "https://www.digitalskillx.com/api/payment-recovery/opt-out?t=abc", reason: "abandoned",
   };
   const manual = renderRecoveryEmail({ ...base, step: "manual" });
-  assert.equal(manual.subject, "Did something go wrong?");
-  assert.equal(manual.preview, "Your payment did not go through.");
+  assert.equal(manual.subject, "Ada, did something go wrong?");
+  assert.equal(manual.preview, "Your payment didn't go through. Here's how to finish in a minute.");
   // Payment section at the CTA: one paragraph linking to the WP page.
   assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, "payment section carries the WP payment URL and the full sentence");
   assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");
@@ -1344,7 +1344,7 @@ await test("render smoke: manual renders Email 1, legacy finals render the final
   const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });
   assert.equal(legacy.subject, "Should I close your file?");
   const noName = renderRecoveryEmail({ ...base, step: "initial", firstName: null });
-  assert.match(noName.html, /Hey there,/);
+  assert.match(noName.html, /Hi there,/);
 });
 
 console.log(`\n${passed} payment recovery tests passed`);
