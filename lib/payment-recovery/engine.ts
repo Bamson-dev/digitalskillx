@@ -109,6 +109,7 @@ export type RecoveryDeps = {
     subject: string;
     html: string;
     from?: string;
+    replyTo?: string;
     idempotencyKey: string;
     tags: Array<{ name: string; value: string }>;
   }) => Promise<SendResult>;
@@ -811,6 +812,8 @@ function sequenceIndex(step: string | null | undefined, group?: Pick<Group, "pro
 /** Next email in this provider's sequence, or null after its final step. */
 function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
+  // Vault (₦9,999) and Agency (₦29,999/₦39,999): Email 1 only.
+  if (group.provider !== "bachs" && [999900, 2999900, 3999900].includes(group.amount_kobo)) return null;
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -950,7 +953,7 @@ async function deliver(
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: RECOVERY_PAYMENT_PAGE_URL,
+    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${step === "initial" ? 1 : step === "followup_3h" ? 2 : 3}`,
     optOutUrl: links.optOutUrl,
     reason: group.failed_at ? "failed" : "abandoned",
         productSummary: await loadProductSummary(db, group.course_id),
@@ -959,6 +962,7 @@ async function deliver(
     to: group.customer_email,
     subject: email.subject,
     html: email.html,
+    replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/${group.id}/${step}/${manualSeq}`,
     tags: [
       { name: "category", value: "payment_recovery" },
@@ -1528,7 +1532,7 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: RECOVERY_PAYMENT_PAGE_URL,
+    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${step === "initial" ? 1 : step === "followup_3h" ? 2 : 3}`,
     optOutUrl: links.optOutUrl,
     reason: "abandoned",
   });
@@ -1537,6 +1541,7 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     to: RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
     html: email.html,
+    replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/test-initial/${today}`,
     tags: [
       { name: "category", value: "payment_recovery" },
@@ -1643,6 +1648,7 @@ export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step:
     to: USD_RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
     html: email.html,
+    replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/test-usd-${step}/${today}/${deps.now()}`,
     tags: [
       { name: "category", value: "payment_recovery" },
