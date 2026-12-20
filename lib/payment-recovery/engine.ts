@@ -814,6 +814,7 @@ function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
   // Vault (₦9,999) and Agency (₦29,999/₦39,999): Email 1 only.
   if (group.provider !== "bachs" && [999900, 2999900, 3999900].includes(group.amount_kobo)) return null;
+  if (group.provider !== "bachs" && group.last_email_step && !["initial","followup_3h","help_12h"].includes(group.last_email_step) && Date.parse(group.initial_sent_at) < Date.parse("2026-12-18T23:00:00Z")) return null;
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -832,6 +833,12 @@ function scheduleAfter(step: RecoveryStep, initialSentMs: number, sentMs: number
     ? (nextStep ? nextStep.afterInitialHours * 3_600_000 : undefined)
     : cfg.sequenceOffsetsMs[idx + 1];
   if (nextOffset === undefined) return null;
+  if (group?.provider !== "bachs" && idx + 1 >= 3) {
+    const local = initialSentMs + 3_600_000;
+    const dayStart = Math.floor(local / 86_400_000) * 86_400_000;
+    const nineAm = dayStart + (idx + 1) * 86_400_000 + 8 * 3_600_000;
+    return Math.max(nineAm, sentMs + cfg.minGapMs);
+  }
   const due = Math.max(initialSentMs + nextOffset, sentMs + cfg.minGapMs);
   return clampToSendWindow(due, group ? sendWindowFor(group, cfg) : cfg.sendWindow);
 }
@@ -953,7 +960,7 @@ async function deliver(
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${step === "initial" ? 1 : step === "followup_3h" ? 2 : 3}`,
+    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${Math.max(sequenceIndex(step, group), 0) + 1}`,
     optOutUrl: links.optOutUrl,
     reason: group.failed_at ? "failed" : "abandoned",
         productSummary: await loadProductSummary(db, group.course_id),
@@ -1532,7 +1539,7 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${step === "initial" ? 1 : step === "followup_3h" ? 2 : 3}`,
+    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery1`,
     optOutUrl: links.optOutUrl,
     reason: "abandoned",
   });

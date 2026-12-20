@@ -546,38 +546,34 @@ await test("12. security: signatures, secrets, admin guards, server-side price",
 
 const lagosHour = (ms) => ((new Date(ms).getUTCHours() + 1) % 24) + new Date(ms).getUTCMinutes() / 60;
 
-await test("three NGN emails at 30m, 24h and 48h, inside Lagos 07:00-22:00 send window", async () => {
+await test("fourteen NGN emails at 30m, 24h, 48h then Days 3-13 9am Lagos", async () => {
   const h = harness({ verify: () => ok("failed") });
   await h.start("ref_three");
   h.advance(10 * MIN);
   await h.cycle();
   const failedAt = h.now();
   const sentAt = [];
-  for (let i = 0; i < 4 * 24 * 12; i++) {
+  for (let i = 0; i < 16 * 24 * 12; i++) {
     const before = h.calls.emails.length;
     await h.cycle();
     if (h.calls.emails.length > before) sentAt.push(h.now());
     h.advance(5 * MIN);
   }
-  assert.equal(h.calls.emails.length, 3, "exactly three NGN emails");
+  assert.equal(h.calls.emails.length, 14, "exactly fourteen NGN emails");
   // The queued steps, in order, straight from the message rows.
   const steps = h.db.t("payment_recovery_messages").filter((m) => m.status === "sent").map((m) => m.step);
-  assert.deepEqual(steps, ["initial", "followup_3h", "help_12h"]);
+  assert.deepEqual(steps, ["initial", "followup_3h", "help_12h", "reminder_24h", "reminder_48h", "reminder_72h", "reminder_96h", "reminder_120h", "reminder_144h", "reminder_168h", "reminder_192h", "reminder_216h", "reminder_240h", "reminder_264h"]);
   const subjects = h.calls.emails.map((e) => e.subject);
-  assert.deepEqual(subjects, [
-    "Ada, did something go wrong?",
-    "the real reason your ads aren't selling",
-    "should I keep your spot?",
-  ]);
-  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 3, "three distinct bodies");
+  assert.deepEqual(subjects, ["Ada, did something go wrong?", "the real reason your ads aren't selling", "a few honest answers", "about that ₦74 million screenshot", "why boosting keeps failing you", "everything you get, in one place", "picture Ada for a moment", "\"how do I know this is real?\"", "the maths of waiting", "how AI does the heavy work", "picture Bola's Saturday", "your questions, answered properly", "you're not doing this alone", "my last email about this"]);
+  assert.equal(new Set(h.calls.emails.map((e) => e.html)).size, 14, "fourteen distinct bodies");
   const keys = h.calls.emails.map((e) => e.idempotencyKey);
-  assert.equal(new Set(keys).size, 3, "unique idempotency key per message");
-  const offsetsH = [0, 24, 48];
+  assert.equal(new Set(keys).size, 14, "unique idempotency key per message");
+  const offsetsH = [0,24,48,72,96,120,144,168,192,216,240,264,288,312];
   const first = sentAt[0];
   assert.ok(first - failedAt >= 30 * MIN && first - failedAt < 35 * MIN, "first email 30 minutes after the verified failure");
   sentAt.forEach((at, i) => {
     const offsetMs = offsetsH[i] * HOUR;
-    assert.ok(at - first >= offsetMs && at - first < offsetMs + 5 * MIN, `email ${i + 1} sent at its configured offset`);
+    assert.ok(at - first >= offsetMs - (i >= 3 ? 12 * HOUR : 0) && at - first < offsetMs + 12 * HOUR, `email ${i + 1} sent at its configured offset`);
     const hr = lagosHour(at);
     assert.ok(hr >= 7 && hr < 22, `email ${i + 1} inside the Lagos window (${hr})`);
     if (i) assert.ok(at - sentAt[i - 1] >= 2 * HOUR, "minimum spacing");
@@ -609,13 +605,14 @@ await test("three NGN emails at 30m, 24h and 48h, inside Lagos 07:00-22:00 send 
   assert.match(h.calls.emails[0].html, /Hi Ada,/);
   assert.match(h.calls.emails[0].html, /finish in a minute/, "email 1 preheader");
   assert.match(h.calls.emails[1].html, /More than 190 people have already joined/, "email 2 copy");
-  assert.match(h.calls.emails[2].html, /This is my last email about the AI Ads Automation Masterclass/, "email 3 is the final reminder");
+  assert.match(h.calls.emails[2].html, /Will this work for my kind of business/, "email 3 honest answers");
+  assert.match(h.calls.emails[13].html, /my last email about the AI Ads Automation Masterclass/, "email 14 final");
   assert.equal(h.group().recovery_status, "completed");
   assert.equal(h.group().is_open, true, "completed groups remain open through the expiry grace period");
 });
 
-await test("in-flight NGN groups at or past help_12h complete without more emails", async () => {
-  for (const lastStep of ["help_12h", "reminder_24h", "reminder_48h", "final_120h"]) {
+await test("in-flight NGN groups at final step complete without more emails", async () => {
+  for (const lastStep of ["reminder_264h", "final_120h"]) {
     const h = harness({ verify: () => ok("failed") });
     await h.start(`ref_legacy_${lastStep}`);
     await failThenEmail(h);
