@@ -200,7 +200,7 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
       // Recovery letters are signed by Bamidele personally: they send from
       // "Bamidele <courses@digitalskillx.com>" (PAYMENT_RECOVERY_FROM can
       // override). Other mail types keep the global sender.
-      const r = await sendEmail({ to: p.to, subject: p.subject, html: p.html, from: p.from ?? recoveryFromAddress(), idempotencyKey: p.idempotencyKey, tags: p.tags });
+      const r = await sendEmail({ to: p.to, subject: p.subject, html: p.html, from: p.from ?? recoveryFromAddress(), replyTo: p.replyTo ?? "Bamzonline01@gmail.com", idempotencyKey: p.idempotencyKey, tags: p.tags });
       if ("messageId" in r) return { messageId: r.messageId };
       if ("skipped" in r) return { skipped: true, error: r.error.message };
       return { error: r.error instanceof Error ? r.error.message : String(r.error) };
