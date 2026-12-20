@@ -138,9 +138,9 @@ function createDb(clock) {
 /* ------------------------------------------------------------------------ */
 /* Harness                                                                   */
 /* ------------------------------------------------------------------------ */
-function harness({ verify, product, enabled = true, env } = {}) {
+function harness({ verify, product, enabled = true, env, startAt } = {}) {
   const opts = { env };
-  const clock = { now: Date.parse("2026-11-24T10:00:00Z") };
+  const clock = { now: Date.parse(startAt ?? "2026-11-24T10:00:00Z") };
   const db = createDb(clock);
   const calls = { fulfil: [], externalFulfil: [], emails: [], bankFulfil: 0, init: [], pendingTx: [] };
   const paid = new Set(); // email:course paid outside the group
@@ -240,7 +240,7 @@ await test("2. confirmed failed payment: Email 1 after 30 minutes — approved l
   assert.match(e.html, /Hi Ada,/);
   assert.match(e.html, /I noticed you started paying for/);
   assert.match(e.html, /complete your payment here/);
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment section links to the WordPress payment page");
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery\d+"/, "payment section links to the WordPress payment page");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
   assert.match(e.html, /Bamidele<\/p>/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
@@ -547,7 +547,9 @@ await test("12. security: signatures, secrets, admin guards, server-side price",
 const lagosHour = (ms) => ((new Date(ms).getUTCHours() + 1) % 24) + new Date(ms).getUTCMinutes() / 60;
 
 await test("fourteen NGN emails at 30m, 24h, 48h then Days 3-13 9am Lagos", async () => {
-  const h = harness({ verify: () => ok("failed") });
+  // Start after the old-sequence cutoff guard (2026-12-18T23:00Z): groups
+  // started before it stop after Email 4 by design; new groups get all 14.
+  const h = harness({ verify: () => ok("failed"), startAt: "2026-12-20T10:00:00Z" });
   await h.start("ref_three");
   h.advance(10 * MIN);
   await h.cycle();
@@ -588,7 +590,7 @@ await test("fourteen NGN emails at 30m, 24h, 48h then Days 3-13 9am Lagos", asyn
   // footer line and the tokenised opt-out last — and none of the old
   // shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
-    assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, `email ${i + 1} payment section links to the WordPress payment page`);
+    assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery\d+"/, `email ${i + 1} payment section links to the WordPress payment page`);
     assert.match(e.html, /complete your payment here/, `email ${i + 1} has the payment anchor text`);
     assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, `email ${i + 1} has the full payment-section sentence`);
     assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
@@ -1266,7 +1268,8 @@ await test("admin test-send: Email 1 to the owner only, WP payment link + tokeni
   // The payment link is the WordPress recovery payment page — the same
   // link every sequence email carries. The opt-out stays the real
   // tokenised URL for the test group.
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"/, "payment link is the WordPress payment page");
+  assert.match(e.html, /Here&#39;s your payment link:/, "exact Email 1 copy line before the link");
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery1"/, "payment link is the WordPress payment page with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the test email");
   assert.doesNotMatch(e.html, /digitalskillx\.com\/course\//, "no plain course-page link anywhere in the test email");
   const optOutMatch = e.html.match(/\/api\/payment-recovery\/opt-out\?t=([0-9a-f]{48})/);
