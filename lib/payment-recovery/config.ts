@@ -123,6 +123,13 @@ export function recoveryPaymentUrl(params: {
     return `${RECOVERY_AI_AD_PAGE_URL}?utm_source=email&utm_medium=recovery&utm_content=recovery${emailNumber}`;
   }
 
+  const slug =
+    typeof params.productContext?.external_payment_page_slug === "string"
+      ? params.productContext.external_payment_page_slug.trim().toLowerCase()
+      : "";
+  if (slug && /^[a-z0-9][a-z0-9-]*$/.test(slug)) {
+    return `https://paystack.shop/pay/${slug}`;
+  }
   return `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${emailNumber}`;
 }
 
@@ -160,6 +167,8 @@ export type RecoveryConfig = {
   /** Stop verifying attempts older than this. */
   verifyMaxAgeMs: number;
   batchLimit: number;
+  /** Steady pacing between sends so growth never bursts Resend limits. */
+  sendPacingMs: number;
   /**
    * USD (Bachs) recovery SENDING gate. Default OFF: checkout.expired
    * ingestion, verification, suppression and scheduling run, but no USD
@@ -298,6 +307,7 @@ export function readRecoveryConfig(
     verifyIntervalMs: num(env, "PAYMENT_RECOVERY_VERIFY_INTERVAL_MINUTES", 5) * MIN,
     verifyMaxAgeMs: 7 * 24 * HOUR,
     batchLimit: Math.min(Math.max(num(env, "PAYMENT_RECOVERY_BATCH_LIMIT", 40), 1), 200),
+    sendPacingMs: Math.min(num(env, "PAYMENT_RECOVERY_SEND_PACING_MS", 600), 10_000),
     bachsSendingEnabled: flag(env, "BACHS_RECOVERY_SENDING_ENABLED", false),
     bachsSendWindow: {
       startMinutes: num(env, "BACHS_RECOVERY_WINDOW_START_MINUTES", 8 * 60 + 30),

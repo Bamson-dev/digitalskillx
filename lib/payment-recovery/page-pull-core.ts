@@ -37,8 +37,42 @@ export async function registerPulledRows(db: Db, deps: RecoveryDeps, rows: Pulle
         plan: row.plan ?? null,
       },
     });
-    if (!reference || !email || !product) {
+    if (!reference || !email || !(Number(row.amount) > 0)) {
       summary.skipped += 1;
+      continue;
+    }
+    if (!product) {
+      // Transaction-based coverage (owner directive 2026-12-21): every
+      // abandoned/failed Paystack payment enters recovery, including
+      // products and payment links created in future. The transaction
+      // itself names the product (page name/slug, metadata, amount);
+      // Email 1 links back to that same payment page.
+      const slug = String(row.page?.slug ?? "").trim().toLowerCase() || null;
+      const metaTitle =
+        typeof row.metadata?.product_name === "string" ? row.metadata.product_name.trim() : "";
+      const title = String(row.page?.name ?? "").trim() || metaTitle || "your order";
+      const name = [row.customer?.first_name, row.customer?.last_name].filter(Boolean).join(" ").trim();
+      const r = await registerCheckoutAttempt(db, deps, {
+        reference,
+        email,
+        fullName: name || null,
+        phone: row.customer?.phone ?? null,
+        courseId: null,
+        productType: "digital_product",
+        productId: slug ? `paystack-page:${slug}` : `paystack-amount:${row.amount}`,
+        productContext: {
+          external_product_key: "generic_paystack",
+          external_payment_page_slug: slug,
+          generic: true,
+        },
+        attemptCreatedAt: row.created_at ?? null,
+        verifyImmediately: true,
+        productTitle: title,
+        amountKobo: Number(row.amount),
+        source: "payment_page",
+      });
+      if (r.ok && r.reason !== "already_tracked") summary.registered += 1;
+      else summary.skipped += 1;
       continue;
     }
     const name = [row.customer?.first_name, row.customer?.last_name].filter(Boolean).join(" ").trim();

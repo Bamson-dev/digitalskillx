@@ -812,8 +812,16 @@ function sequenceIndex(step: string | null | undefined, group?: Pick<Group, "pro
 /** Next email in this provider's sequence, or null after its final step. */
 function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
-  // Vault (₦9,999) and Agency (₦29,999/₦39,999): Email 1 only.
-  if (group.provider !== "bachs" && [999900, 2999900, 3999900].includes(group.amount_kobo)) return null;
+  // Vault (₦9,999), Agency (₦29,999/₦39,999), Profit Kit alone (₦5,000)
+  // and generic/future Paystack products: Email 1 only. The 30-email
+  // copy is written for the Masterclass/bundle.
+  if (
+    group.provider !== "bachs" &&
+    ([999900, 2999900, 3999900, 500000].includes(group.amount_kobo) ||
+      group.product_context?.generic === true)
+  ) {
+    return null;
+  }
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -901,7 +909,7 @@ async function claimMessage(db: Db, groupId: string, step: RecoveryStep, manualS
     .eq("step", step)
     .eq("manual_seq", manualSeq)
     .maybeSingle();
-  if (!existing || existing.status !== "failed" || existing.retry_count >= 3) return null;
+  if (!existing || existing.status !== "failed") return null; // never drop: retry forever with backoff
   const cas = await db
     .from("payment_recovery_messages")
     .update({ status: "sending", retry_count: existing.retry_count + 1 })
@@ -1023,7 +1031,8 @@ async function deliver(
     .from("payment_recovery_messages")
     .update({ status, error: (result.error ?? "send_failed").slice(0, 500), updated_at: iso(now) })
     .eq("id", claim.id);
-  await updateGroup(db, group.id, { last_email_status: status, next_message_at: iso(now + 30 * 60_000) }, now);
+  const backoffMs = Math.min(30 * 60_000 * 2 ** Math.min(claim.retry, 4), 6 * 3_600_000);
+  await updateGroup(db, group.id, { last_email_status: status, next_message_at: iso(now + backoffMs) }, now);
   await event(db, group.id, "email_failed", { step, error: (result.error ?? "send_failed").slice(0, 200) }, actorId);
   return "failed";
 }
@@ -1151,6 +1160,10 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
       if (group.provider === "bachs" && bachsSentToday !== null) bachsSentToday += 1;
     }
     else if (outcome === "failed") summary.failed += 1;
+    // Steady queue pacing: never burst Resend, however big the backlog.
+    if (outcome !== "skipped" && deps.config.sendPacingMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, deps.config.sendPacingMs));
+    }
   }
   return { ok: true as const, ...summary };
 }
