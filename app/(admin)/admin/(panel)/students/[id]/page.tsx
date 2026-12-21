@@ -41,6 +41,8 @@ import {
   studentHasPaidProgramAccess,
 } from "@/lib/device-login-limit";
 import { listAccountSessions } from "@/lib/account-sessions";
+import { LoginAsStudentBox } from "@/components/admin/login-as-student";
+import { AccessCheckPanel } from "@/components/admin/access-check-panel";
 
 export const metadata: Metadata = { title: "Customer" };
 
@@ -239,6 +241,8 @@ export default async function StudentDetailPage({
             </p>
           ) : null}
         </div>
+        <LoginAsStudentBox studentId={student.id} />
+        <AccessCheckPanel studentId={student.id} email={student.email} />
         <StudentAdminToolbar
           studentId={student.id}
           email={student.email}

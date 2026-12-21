@@ -9,6 +9,8 @@ import {
   readContinuityPayload,
 } from "@/lib/course-continuity/token";
 import type { Profile } from "@/types/database";
+import { readImpersonation } from "@/lib/impersonation";
+import { createAdminClientAsync } from "@/lib/supabase/admin";
 
 /** Returns the current user's profile, or null if signed out. */
 export async function getProfile(): Promise<Profile | null> {
@@ -63,6 +65,19 @@ async function getContinuityProfile(): Promise<Profile | null> {
 
 /** Guards a student route. Redirects to /login when not authenticated. */
 export async function requireStudent(): Promise<Profile> {
+  // Log in as student: admin session + signed impersonation cookie.
+  try {
+    const imp = await readImpersonation();
+    if (imp) {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user && user.id === imp.adminId) {
+        const admin = await createAdminClientAsync();
+        const { data: student } = await admin.from("profiles").select("*").eq("id", imp.studentId).maybeSingle();
+        if (student) return student as Profile;
+      }
+    }
+  } catch {}
   try {
     const supabase = createClient();
     await supabase.auth.getSession();

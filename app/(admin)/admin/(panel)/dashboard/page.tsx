@@ -15,6 +15,7 @@ import { StatCard } from "@/components/admin/stat-card";
 import { Card, CardHeader } from "@/components/ui/card";
 import { isMissingColumnError } from "@/lib/schema-guard";
 import { formatNaira } from "@/lib/currency";
+import { LoginAsStudentBox } from "@/components/admin/login-as-student";
 
 export const metadata: Metadata = { title: "Admin dashboard" };
 
@@ -139,6 +140,7 @@ export default async function AdminDashboardPage() {
 
   return (
     <div className="space-y-8">
+      <LoginAsStudentBox />
       <div>
         <h1 className="font-display text-2xl font-bold tracking-tight">Dashboard</h1>
         <p className="mt-1 text-sm text-muted">
