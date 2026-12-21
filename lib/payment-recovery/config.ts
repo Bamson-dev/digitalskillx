@@ -21,7 +21,7 @@ export const RECOVERY_BUSINESS = {
  * Override with the PAYMENT_RECOVERY_FROM env var; every other mail type
  * (purchase emails, auth, announcements) keeps the global Resend sender.
  */
-export const RECOVERY_FROM_DEFAULT = "Bamidele <courses@digitalskillx.com>";
+export const RECOVERY_FROM_DEFAULT = "Bamidele Oyelami <courses@digitalskillx.com>";
 
 export function recoveryFromAddress(
   env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
@@ -79,7 +79,7 @@ export const RECOVERY_AGENCY_PUBLIC_PAYSTACK_URL =
  *
  * Course (₦14,999) and bundle (₦19,999) abandoners go back to the
  * /ai-ad/ sales page, tagged utm_source=email&utm_medium=recovery
- * with utm_content=recoveryN for Email N (1-14). Vault and Agency
+ * with utm_content=recoveryN for Email N (1-30). Vault and Agency
  * abandoners keep the live Paystack link for the product (and, for
  * Agency, the price) they tried to buy. Any other Nigerian product
  * keeps the previous complete-your-payment page link.
@@ -92,7 +92,7 @@ export function recoveryPaymentUrl(params: {
   courseId?: string | null;
   productContext?: Record<string, unknown> | null;
 }) {
-  const emailNumber = Math.min(Math.max(Math.trunc(params.emailNumber) || 1, 1), 14);
+  const emailNumber = Math.min(Math.max(Math.trunc(params.emailNumber) || 1, 1), 30);
   const key =
     typeof params.productContext?.external_product_key === "string"
       ? params.productContext.external_product_key.toLowerCase()
@@ -200,8 +200,10 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /**
- * Nigerian recovery has three emails: 30 minutes after failure, then 24 and
- * 48 hours after the first email. Follow-ups are clamped to the Lagos window.
+ * Nigerian recovery: 30 emails. Email 1 at 30 minutes after abandoning,
+ * Email 2 at 24 hours, Email 3 at 48 hours, Emails 4-30 one a day on
+ * Days 3-29 at 09:00 Africa/Lagos (scheduleAfter enforces the 09:00
+ * Lagos send and never two emails on the same Lagos day).
  */
 export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
@@ -218,6 +220,22 @@ export const RECOVERY_SEQUENCE = [
   { step: "reminder_216h", afterInitialHours: 264 },
   { step: "reminder_240h", afterInitialHours: 288 },
   { step: "reminder_264h", afterInitialHours: 312 },
+  { step: "reminder_288h", afterInitialHours: 336 },
+  { step: "reminder_312h", afterInitialHours: 360 },
+  { step: "reminder_336h", afterInitialHours: 384 },
+  { step: "reminder_360h", afterInitialHours: 408 },
+  { step: "reminder_384h", afterInitialHours: 432 },
+  { step: "reminder_408h", afterInitialHours: 456 },
+  { step: "reminder_432h", afterInitialHours: 480 },
+  { step: "reminder_456h", afterInitialHours: 504 },
+  { step: "reminder_480h", afterInitialHours: 528 },
+  { step: "reminder_504h", afterInitialHours: 552 },
+  { step: "reminder_528h", afterInitialHours: 576 },
+  { step: "reminder_552h", afterInitialHours: 600 },
+  { step: "reminder_576h", afterInitialHours: 624 },
+  { step: "reminder_600h", afterInitialHours: 648 },
+  { step: "reminder_624h", afterInitialHours: 672 },
+  { step: "reminder_648h", afterInitialHours: 696 },
 ] as const;
 
 /** The international Bachs cadence is unchanged by the shorter NGN sequence. */

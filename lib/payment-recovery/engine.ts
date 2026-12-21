@@ -814,7 +814,6 @@ function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
   // Vault (₦9,999) and Agency (₦29,999/₦39,999): Email 1 only.
   if (group.provider !== "bachs" && [999900, 2999900, 3999900].includes(group.amount_kobo)) return null;
-  if (group.provider !== "bachs" && group.last_email_step && !["initial","followup_3h","help_12h"].includes(group.last_email_step) && Date.parse(group.initial_sent_at) < Date.parse("2026-12-18T23:00:00Z")) return null;
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -837,7 +836,13 @@ function scheduleAfter(step: RecoveryStep, initialSentMs: number, sentMs: number
     const local = initialSentMs + 3_600_000;
     const dayStart = Math.floor(local / 86_400_000) * 86_400_000;
     const nineAm = dayStart + (idx + 1) * 86_400_000 + 8 * 3_600_000;
-    return Math.max(nineAm, sentMs + cfg.minGapMs);
+    // Never two recovery emails on the same Lagos day, even when an
+    // overdue email is caught up late: the next one waits for 09:00
+    // Lagos on the following day.
+    const sentLocal = sentMs + 3_600_000;
+    const sentDayStart = Math.floor(sentLocal / 86_400_000) * 86_400_000;
+    const nextDayNineAm = sentDayStart + 86_400_000 + 8 * 3_600_000;
+    return Math.max(nineAm, nextDayNineAm, sentMs + cfg.minGapMs);
   }
   const due = Math.max(initialSentMs + nextOffset, sentMs + cfg.minGapMs);
   return clampToSendWindow(due, group ? sendWindowFor(group, cfg) : cfg.sendWindow);
@@ -1520,7 +1525,7 @@ async function ensureRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Grou
 }
 
 /**
- * Admin test send of Email 1 (step "initial") for the recovery sequence.
+ * Admin test send of one recovery email (Email 1 by default).
  * Hard-wired to the owner's own address (RECOVERY_TEST_RECIPIENT): there
  * is no caller-supplied recipient, and it refuses outright if the
  * configured recipient is ever changed away from the owner's address.
@@ -1529,7 +1534,7 @@ async function ensureRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Grou
  * link, like a course Email 1, and its opt-out link is the
  * real tokenised URL for that group.
  */
-export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
+export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps, emailNumber = 1) {
   if (RECOVERY_TEST_RECIPIENT !== "bamzonline01@gmail.com") {
     return { ok: false as const, error: "Test recipient is not the owner's address. Refusing to send." };
   }
@@ -1540,15 +1545,16 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     return { ok: false as const, error: "The admin test group could not be prepared. Test email was not sent." };
   }
   const links = recoveryLinks(deps.siteUrl, group.retry_token);
+  const n = Math.min(Math.max(Math.trunc(emailNumber) || 1, 1), RECOVERY_SEQUENCE.length);
   const email = renderRecoveryEmail({
-    step: "initial",
+    step: RECOVERY_SEQUENCE[n - 1].step,
     firstName: "Bamidele",
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
     paymentUrl: recoveryPaymentUrl({
       amountKobo: group.amount_kobo,
-      emailNumber: 1,
+      emailNumber: n,
       productTitle: group.product_title,
       productId: group.product_id,
       courseId: group.course_id,
@@ -1563,10 +1569,10 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     subject: email.subject,
     html: email.html,
     replyTo: "Bamzonline01@gmail.com",
-    idempotencyKey: `payment-recovery/test-initial/${today}`,
+    idempotencyKey: `payment-recovery/test-email${n}/${today}`,
     tags: [
       { name: "category", value: "payment_recovery" },
-      { name: "step", value: "test_initial" },
+      { name: "step", value: `test_email${n}` },
     ],
   });
   if (result.messageId) return { ok: true as const, messageId: result.messageId };

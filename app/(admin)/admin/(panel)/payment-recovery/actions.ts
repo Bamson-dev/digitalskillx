@@ -58,19 +58,19 @@ export async function resendEmailAction(formData: FormData) {
 
 export async function sendTestRecoveryEmailAction(formData: FormData) {
   const admin = await requireAdmin();
-  void formData;
+  const emailNumber = Math.min(Math.max(Math.trunc(Number(formData.get("email_number") ?? 1)) || 1, 1), 30);
   const { db, deps } = await buildRecoveryDeps();
-  const r = await sendRecoveryTestEmail(db, deps);
+  const r = await sendRecoveryTestEmail(db, deps, emailNumber);
   await logAudit({
     action: "payment_recovery_test_email",
     targetType: "payment_recovery",
-    metadata: { ok: r.ok, to: RECOVERY_TEST_RECIPIENT, by: admin.id },
+    metadata: { ok: r.ok, emailNumber, to: RECOVERY_TEST_RECIPIENT, by: admin.id },
   });
   revalidatePath("/admin/payment-recovery");
   redirect(
     `/admin/payment-recovery?${r.ok ? "msg" : "err"}=${encodeURIComponent(
       r.ok
-        ? `Test Email 1 sent to ${RECOVERY_TEST_RECIPIENT}. Check Resend to confirm delivery.`
+        ? `Test Email ${emailNumber} sent to ${RECOVERY_TEST_RECIPIENT}. Check Resend to confirm delivery.`
         : r.error ?? "Test email was not sent.",
     )}`,
   );
