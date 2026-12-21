@@ -41,6 +41,35 @@ export function isExcludedRecoveryEmail(email: string | null | undefined) {
   return RECOVERY_EXCLUDED_EMAILS.includes(email.trim().toLowerCase());
 }
 
+/**
+ * Recovery coverage (owner correction 2026-12-21): ONLY the AI Ads
+ * Automation Masterclass (₦14,999) and the Masterclass+Profit Kit
+ * bundle (₦19,999), including any future payment link for them.
+ * No recovery for upsells or Agency: Vault, Profit Kit alone, Agency
+ * at any price, or any other product.
+ */
+export function isRecoveryEligibleGroup(group: {
+  provider?: string | null;
+  amount_kobo: number;
+  product_title?: string | null;
+  product_id?: string | null;
+  course_id?: string | null;
+  product_context?: Record<string, unknown> | null;
+}) {
+  if (group.provider === "bachs") return true; // USD Masterclass/bundle sequence unchanged
+  if (group.amount_kobo !== 1_499_900 && group.amount_kobo !== 1_999_900) return false;
+  const key = String(group.product_context?.external_product_key ?? "").toLowerCase();
+  const title = (group.product_title ?? "").toLowerCase();
+  return (
+    key === "ai-ads-automation-masterclass" ||
+    key === "ai-ads-masterclass-profit-kit" ||
+    key === "generic_paystack" ||
+    group.course_id === "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb" ||
+    group.product_id === "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb" ||
+    title.includes("ai ads automation masterclass")
+  );
+}
+
 /** The one allowed recipient of the admin "send test Email 1" action. */
 export const RECOVERY_TEST_RECIPIENT = "bamzonline01@gmail.com";
 

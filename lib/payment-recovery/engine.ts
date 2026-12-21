@@ -17,6 +17,7 @@ import {
   clampToSendWindow,
   usdRecoveryPaymentUrl,
   isExcludedRecoveryEmail,
+  isRecoveryEligibleGroup,
   type RecoveryConfig,
 } from "./config";
 import {
@@ -233,6 +234,18 @@ export async function registerCheckoutAttempt(
   // Internal test addresses never enter recovery (see RECOVERY_EXCLUDED_EMAILS).
   if (isExcludedRecoveryEmail(email)) return { ok: false, reason: "excluded_test_address" };
   if (!(input.amountKobo > 0)) return { ok: false, reason: "invalid_amount" };
+  if (
+    !isRecoveryEligibleGroup({
+      provider: input.provider ?? "paystack",
+      amount_kobo: input.amountKobo,
+      product_title: input.productTitle,
+      product_id: input.productId ?? input.courseId ?? null,
+      course_id: input.courseId ?? null,
+      product_context: input.productContext ?? null,
+    })
+  ) {
+    return { ok: false, reason: "not_recovery_product" };
+  }
   const productType = input.productType ?? "course";
   const productId = input.productId ?? input.courseId ?? null;
   if (!productId) return { ok: false, reason: "invalid_product" };
@@ -812,16 +825,7 @@ function sequenceIndex(step: string | null | undefined, group?: Pick<Group, "pro
 /** Next email in this provider's sequence, or null after its final step. */
 function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
-  // Vault (₦9,999), Agency (₦29,999/₦39,999), Profit Kit alone (₦5,000)
-  // and generic/future Paystack products: Email 1 only. The 30-email
-  // copy is written for the Masterclass/bundle.
-  if (
-    group.provider !== "bachs" &&
-    ([999900, 2999900, 3999900, 500000].includes(group.amount_kobo) ||
-      group.product_context?.generic === true)
-  ) {
-    return null;
-  }
+  if (!isRecoveryEligibleGroup(group)) return null;
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -954,6 +958,7 @@ async function deliver(
   // path reached deliver(). Callers close the group (processDueMessages /
   // sendManualRecoveryEmail); here we simply refuse to send.
   if (isExcludedRecoveryEmail(group.customer_email)) return "skipped";
+  if (!isRecoveryEligibleGroup(group)) return "skipped";
   const claim = await claimMessage(db, group.id, step, manualSeq, group.customer_email, actorId);
   if (!claim) return "skipped";
 
@@ -1064,6 +1069,13 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
         amountKobo: success.amount_kobo,
       });
       summary.closedPaid += 1;
+      continue;
+    }
+
+    if (!isRecoveryEligibleGroup(group)) {
+      await updateGroup(db, group.id, { is_open: false, recovery_status: "cancelled", next_message_at: null }, now);
+      await event(db, group.id, "cancelled_not_recovery_product", { amount_kobo: group.amount_kobo });
+      summary.suppressed += 1;
       continue;
     }
 
