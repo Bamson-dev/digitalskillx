@@ -108,10 +108,9 @@ export function formatLetter(opts: LetterOptions): { html: string; text: string 
       blocks.push(`<p ${P}>${decorate(para, i)}</p>`);
       const items: string[] = [];
       let j = i + 1;
-      while (j < paras.length && paras[j].length <= 180 && !paras[j].includes(marker) && items.length < 12) {
+      while (j < paras.length && paras[j].length <= 200 && !paras[j].includes(marker) && items.length < 12 && (/^\d+\./.test(paras[j]) || items.length < 6)) {
         items.push(paras[j]);
         j += 1;
-        if (items.length >= 3 && /₦|guarantee|join|pay/i.test(paras[j] ?? "")) break;
       }
       if (items.length >= 2) {
         const lis = items.map((item) => {
