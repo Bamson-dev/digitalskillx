@@ -1,4 +1,4 @@
-import { configuredExternalCourseId, identifyPaystackExternalProduct } from "@/lib/paystack-external-products";
+import { configuredExternalCourseId, identifyPaystackExternalProduct, PAYSTACK_EXTERNAL_PRODUCTS } from "@/lib/paystack-external-products";
 import { registerCheckoutAttempt } from "./engine";
 import type { Db, RecoveryDeps } from "./engine";
 
@@ -48,6 +48,15 @@ export async function registerPulledRows(db: Db, deps: RecoveryDeps, rows: Pulle
       // itself names the product (page name/slug, metadata, amount);
       // Email 1 links back to that same payment page.
       const slug = String(row.page?.slug ?? "").trim().toLowerCase() || null;
+      // A known catalog page at the wrong amount is not a new product:
+      // never email a recovery link for a price that page does not sell.
+      const knownSlugs = new Set([
+        ...PAYSTACK_EXTERNAL_PRODUCTS.flatMap((p) => [p.paymentPageSlug, ...p.paymentPageSlugAliases]),
+      ]);
+      if (slug && knownSlugs.has(slug)) {
+        summary.skipped += 1;
+        continue;
+      }
       const metaTitle =
         typeof row.metadata?.product_name === "string" ? row.metadata.product_name.trim() : "";
       const title = String(row.page?.name ?? "").trim() || metaTitle || "your order";
