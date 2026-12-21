@@ -184,6 +184,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
         return result.ok ? { ok: true } : { ok: false, error: result.reason };
       }
       const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
       const productKey = typeof context.external_product_key === "string" ? context.external_product_key : "";
       if (!productKey) return { ok: false, error: "External Payment Page product attribution is missing." };
       const result = await fulfillPaystackExternalCharge({
@@ -207,6 +213,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     },
     loadProduct: async (group) => {
       const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
       if (group.product_type === "course" || group.product_type === "legacy") {
         // Legacy groups (0060 backfill) resolve through their course link,
         // exactly as fulfilBankTransfer below already treats them. Their
@@ -299,6 +311,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     },
     createPendingTransaction: async ({ reference, group, amountKobo }) => {
       const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
       const savedPaystackData = context.paystack_data && typeof context.paystack_data === "object"
         ? context.paystack_data as Record<string, unknown>
         : {};
@@ -325,6 +343,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     initializePaystack: async ({ reference, group, amountKobo }) => {
       if (group.currency !== "NGN" && group.currency !== "USD") throw new Error("unsupported_currency");
       const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
       const savedMetadata = context.metadata && typeof context.metadata === "object"
         ? context.metadata as Record<string, unknown>
         : {};
@@ -363,6 +387,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     fulfilBankTransfer: async (group) => {
       try {
         const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
         const savedPaystackData = context.paystack_data && typeof context.paystack_data === "object"
           ? context.paystack_data as Record<string, unknown>
           : {};

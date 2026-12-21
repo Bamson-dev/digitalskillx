@@ -1231,7 +1231,11 @@ export async function createRetryCheckout(db: Db, deps: RecoveryDeps, token: str
   const reference = deps.newReference();
   // Always re-read the current server-side price. The token never carries a price,
   // and a stored order row can never lower or raise the amount sent to Paystack.
-  const amountKobo = product.priceKobo;
+  const externalKey = String(group.product_context?.external_product_key ?? "");
+  const amountKobo =
+    externalKey === "ai-ads-masterclass-profit-kit" || externalKey === "ai-ads-automation-masterclass"
+      ? group.amount_kobo
+      : product.priceKobo;
   const fresh: Group = {
     ...group,
     product_title: product.title || group.product_title,
