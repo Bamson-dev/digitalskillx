@@ -3,6 +3,7 @@ export type SendEmailParams = {
   subject: string;
   html: string;
   text?: string;
+  allowInternal?: boolean;
   /** Optional full From override (e.g. "Bamidele <courses@digitalskillx.com>").
    * Only payment recovery sets this; all other senders keep the global
    * Resend sender from env / platform settings. */
