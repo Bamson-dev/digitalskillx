@@ -1,5 +1,7 @@
 "use client";
 
+import { EmailTypoSuggestion } from "@/components/ui/email-typo-suggestion";
+
 import { FormEvent, useState } from "react";
 import { formatNaira } from "@/lib/currency";
 import { learnProgressStorageKey, parseLearnProgress } from "@/lib/content-factory/library-shared";
@@ -126,6 +128,7 @@ export function LearnCertificateCheckout({
             className="h-11 w-full rounded-lg border border-app px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
             autoComplete="email"
           />
+          <EmailTypoSuggestion email={email} onAccept={setEmail} />
           {error ? (
             <p className="text-sm text-red-600" role="alert">
               {error}

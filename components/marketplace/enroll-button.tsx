@@ -1,5 +1,7 @@
 "use client";
 
+import { EmailTypoSuggestion } from "@/components/ui/email-typo-suggestion";
+
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
@@ -158,6 +160,7 @@ function CheckoutDetailsModal({
             autoComplete="email"
             className="h-11 w-full rounded-lg border border-neutral-200 px-3 text-sm outline-none ring-brand focus:ring-2"
           />
+          <EmailTypoSuggestion email={email} onAccept={setEmail} />
           {!isFree ? (
             <input
               type="tel"

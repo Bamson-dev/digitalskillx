@@ -6,6 +6,7 @@ import { Suspense, useState, useTransition } from "react";
 import { Input, Label } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { SubmitButton } from "@/components/auth/submit-button";
+import { EmailTypoSuggestion } from "@/components/ui/email-typo-suggestion";
 
 function RegisterFormInner() {
   const router = useRouter();
@@ -14,6 +15,7 @@ function RegisterFormInner() {
   const [error, setError] = useState(searchParams.get("auth_error") ?? "");
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
+  const [email, setEmail] = useState("");
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -73,7 +75,8 @@ function RegisterFormInner() {
         </div>
         <div>
           <Label htmlFor="email">Email</Label>
-          <Input id="email" name="email" type="email" required autoComplete="email" />
+          <Input id="email" name="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <EmailTypoSuggestion email={email} onAccept={setEmail} />
         </div>
         <div>
           <Label htmlFor="password">Password</Label>

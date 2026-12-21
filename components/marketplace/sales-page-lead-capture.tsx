@@ -1,5 +1,7 @@
 "use client";
 
+import { EmailTypoSuggestion } from "@/components/ui/email-typo-suggestion";
+
 import { useState } from "react";
 import {
   attributionToMetadata,
@@ -95,6 +97,7 @@ export function SalesPageLeadCaptureForm({
             className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2"
             autoComplete="email"
           />
+          <EmailTypoSuggestion email={email} onAccept={setEmail} />
         </label>
         <label className="flex items-start gap-2 text-sm text-neutral-700">
           <input
