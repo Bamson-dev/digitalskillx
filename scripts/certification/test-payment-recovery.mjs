@@ -489,6 +489,7 @@ await test("10. hard bounce: recorded, address excluded, no endless retries", as
   assert.ok(r.handled);
   assert.equal(h.db.t("payment_recovery_messages")[0].status, "bounced");
   assert.equal(h.db.t("payment_recovery_suppressions")[0].reason, "hard_bounce");
+  assert.equal(h.db.t("email_suppressions")[0].reason, "bounce", "hard bounce also writes global suppression");
   assert.equal(h.group().recovery_status, "suppressed");
   h.advance(3 * 24 * HOUR);
   await h.cycle();
@@ -1308,7 +1309,11 @@ await test("admin test-send: Email 1 to the owner only, /ai-ad/ recovery1 link +
   assert.ok(optOutMatch, "opt-out link is the real tokenised opt-out URL");
   assert.match(e.html, /Questions\? Message me here/);
   assert.ok(e.tags.some((t) => t.name === "step" && t.value === "test_email1"), "tagged as a test send");
-  assert.match(e.idempotencyKey, /^payment-recovery\/test-email1\/\d{4}-\d{2}-\d{2}$/);
+  assert.match(e.idempotencyKey, /^payment-recovery\/test-send:email1:/);
+  // Double submit in the same minute sends once.
+  const rSameMinute = await engine.sendRecoveryTestEmail(h.db, h.deps);
+  assert.equal(rSameMinute.ok, true);
+  assert.equal(h.calls.emails.length, 1, "second test submit in the same minute sends no copy");
 
   // Exactly one dedicated test group, marked as such, never scheduled.
   const groups = h.db.t("payment_recovery_groups");
@@ -1334,8 +1339,9 @@ await test("admin test-send: Email 1 to the owner only, /ai-ad/ recovery1 link +
   assert.match(retry.url, /^https:\/\/checkout\.paystack\.com\//);
 
   // A second test send reuses the same group — no duplicates.
-  const r2 = await engine.sendRecoveryTestEmail(h.db, h.deps);
-  assert.equal(r2.ok, true);
+  h.advance(2 * MIN);
+  const rDup = await engine.sendRecoveryTestEmail(h.db, h.deps);
+  assert.equal(rDup.ok, true);
   assert.equal(h.db.t("payment_recovery_groups").length, 1, "test group is reused, not duplicated");
   assert.equal(h.db.t("payment_recovery_groups")[0].retry_token, g.retry_token, "same token across test sends");
 

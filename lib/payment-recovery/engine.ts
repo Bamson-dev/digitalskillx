@@ -1320,6 +1320,13 @@ export async function handleResendEvent(
       reason: status === "complained" ? "complaint" : status === "suppressed" ? "resend_suppressed" : "hard_bounce",
       detail: evt.data?.bounce?.message?.slice(0, 300) ?? null,
     });
+    // Global suppression too: no future recovery, agency/campaign,
+    // access or broadcast email to this address from the app.
+    await db.from("email_suppressions").insert({
+      email: String(msg.to_email).toLowerCase(),
+      reason: status === "complained" ? "complaint" : "bounce",
+      source: "payment_recovery",
+    });
     await updateGroup(db, msg.group_id, { recovery_status: "suppressed", next_message_at: null, last_email_status: status }, now);
   } else {
     await updateGroup(db, msg.group_id, { last_email_status: status }, now);
@@ -1564,12 +1571,24 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps, emailNum
     reason: "abandoned",
   });
   const today = new Date(deps.now()).toISOString().slice(0, 10);
+  // Claim this test send: a double submit (or double click) inside the
+  // same minute returns without sending a second copy.
+  const claimId = `test-send:email${n}:${new Date(deps.now()).toISOString().slice(0, 16)}`;
+  const claim = await db
+    .from("payment_recovery_webhook_events")
+    .insert({ id: claimId, provider: "admin_test", event_type: `test_email${n}` });
+  if (claim.error) {
+    if (/duplicate/i.test(claim.error.message ?? "") || claim.error.code === "23505") {
+      return { ok: true, alreadySent: true };
+    }
+    return { ok: false, error: "Could not claim the test send. Try again in a minute." };
+  }
   const result = await deps.sendEmail({
     to: RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
     html: email.html,
     replyTo: "Bamzonline01@gmail.com",
-    idempotencyKey: `payment-recovery/test-email${n}/${today}`,
+    idempotencyKey: `payment-recovery/${claimId}`,
     tags: [
       { name: "category", value: "payment_recovery" },
       { name: "step", value: `test_email${n}` },
@@ -1671,6 +1690,18 @@ export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step:
     optOutUrl: links.optOutUrl,
   });
   const today = new Date(deps.now()).toISOString().slice(0, 10);
+  // Claim this test send: a double submit (or double click) inside the
+  // same minute returns without sending a second copy.
+  const claimId = `test-send:usd-${step}:${new Date(deps.now()).toISOString().slice(0, 16)}`;
+  const claim = await db
+    .from("payment_recovery_webhook_events")
+    .insert({ id: claimId, provider: "admin_test", event_type: `test_usd_${step}` });
+  if (claim.error) {
+    if (/duplicate/i.test(claim.error.message ?? "") || claim.error.code === "23505") {
+      return { ok: true, alreadySent: true, step };
+    }
+    return { ok: false, error: "Could not claim the test send. Try again in a minute." };
+  }
   const result = await deps.sendEmail({
     to: USD_RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
