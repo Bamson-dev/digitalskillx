@@ -17,6 +17,7 @@ import {
   clampToSendWindow,
   usdRecoveryPaymentUrl,
   isExcludedRecoveryEmail,
+  isRecoveryEligibleGroup,
   type RecoveryConfig,
 } from "./config";
 import {
@@ -233,6 +234,18 @@ export async function registerCheckoutAttempt(
   // Internal test addresses never enter recovery (see RECOVERY_EXCLUDED_EMAILS).
   if (isExcludedRecoveryEmail(email)) return { ok: false, reason: "excluded_test_address" };
   if (!(input.amountKobo > 0)) return { ok: false, reason: "invalid_amount" };
+  if (
+    !isRecoveryEligibleGroup({
+      provider: input.provider ?? "paystack",
+      amount_kobo: input.amountKobo,
+      product_title: input.productTitle,
+      product_id: input.productId ?? input.courseId ?? null,
+      course_id: input.courseId ?? null,
+      product_context: input.productContext ?? null,
+    })
+  ) {
+    return { ok: false, reason: "not_recovery_product" };
+  }
   const productType = input.productType ?? "course";
   const productId = input.productId ?? input.courseId ?? null;
   if (!productId) return { ok: false, reason: "invalid_product" };
@@ -812,8 +825,7 @@ function sequenceIndex(step: string | null | undefined, group?: Pick<Group, "pro
 /** Next email in this provider's sequence, or null after its final step. */
 function nextStep(group: Group): RecoveryStep | null {
   if (!group.initial_sent_at) return "initial";
-  // Vault (₦9,999) and Agency (₦29,999/₦39,999): Email 1 only.
-  if (group.provider !== "bachs" && [999900, 2999900, 3999900].includes(group.amount_kobo)) return null;
+  if (!isRecoveryEligibleGroup(group)) return null;
   const idx = group.last_email_step ? sequenceIndex(group.last_email_step, group) : 0;
   if (idx < 0) return null;
   const next = sequenceFor(group)[idx + 1];
@@ -901,7 +913,7 @@ async function claimMessage(db: Db, groupId: string, step: RecoveryStep, manualS
     .eq("step", step)
     .eq("manual_seq", manualSeq)
     .maybeSingle();
-  if (!existing || existing.status !== "failed" || existing.retry_count >= 3) return null;
+  if (!existing || existing.status !== "failed") return null; // never drop: retry forever with backoff
   const cas = await db
     .from("payment_recovery_messages")
     .update({ status: "sending", retry_count: existing.retry_count + 1 })
@@ -946,6 +958,7 @@ async function deliver(
   // path reached deliver(). Callers close the group (processDueMessages /
   // sendManualRecoveryEmail); here we simply refuse to send.
   if (isExcludedRecoveryEmail(group.customer_email)) return "skipped";
+  if (!isRecoveryEligibleGroup(group)) return "skipped";
   const claim = await claimMessage(db, group.id, step, manualSeq, group.customer_email, actorId);
   if (!claim) return "skipped";
 
@@ -1023,7 +1036,8 @@ async function deliver(
     .from("payment_recovery_messages")
     .update({ status, error: (result.error ?? "send_failed").slice(0, 500), updated_at: iso(now) })
     .eq("id", claim.id);
-  await updateGroup(db, group.id, { last_email_status: status, next_message_at: iso(now + 30 * 60_000) }, now);
+  const backoffMs = Math.min(30 * 60_000 * 2 ** Math.min(claim.retry, 4), 6 * 3_600_000);
+  await updateGroup(db, group.id, { last_email_status: status, next_message_at: iso(now + backoffMs) }, now);
   await event(db, group.id, "email_failed", { step, error: (result.error ?? "send_failed").slice(0, 200) }, actorId);
   return "failed";
 }
@@ -1055,6 +1069,13 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
         amountKobo: success.amount_kobo,
       });
       summary.closedPaid += 1;
+      continue;
+    }
+
+    if (!isRecoveryEligibleGroup(group)) {
+      await updateGroup(db, group.id, { is_open: false, recovery_status: "cancelled", next_message_at: null }, now);
+      await event(db, group.id, "cancelled_not_recovery_product", { amount_kobo: group.amount_kobo });
+      summary.suppressed += 1;
       continue;
     }
 
@@ -1151,6 +1172,10 @@ export async function processDueMessages(db: Db, deps: RecoveryDeps, limit?: num
       if (group.provider === "bachs" && bachsSentToday !== null) bachsSentToday += 1;
     }
     else if (outcome === "failed") summary.failed += 1;
+    // Steady queue pacing: never burst Resend, however big the backlog.
+    if (outcome !== "skipped" && deps.config.sendPacingMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, deps.config.sendPacingMs));
+    }
   }
   return { ok: true as const, ...summary };
 }
@@ -1206,7 +1231,11 @@ export async function createRetryCheckout(db: Db, deps: RecoveryDeps, token: str
   const reference = deps.newReference();
   // Always re-read the current server-side price. The token never carries a price,
   // and a stored order row can never lower or raise the amount sent to Paystack.
-  const amountKobo = product.priceKobo;
+  const externalKey = String(group.product_context?.external_product_key ?? "");
+  const amountKobo =
+    externalKey === "ai-ads-masterclass-profit-kit" || externalKey === "ai-ads-automation-masterclass"
+      ? group.amount_kobo
+      : product.priceKobo;
   const fresh: Group = {
     ...group,
     product_title: product.title || group.product_title,

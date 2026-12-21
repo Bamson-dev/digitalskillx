@@ -207,6 +207,12 @@ export async function buildRecoveryDeps(admin?: DbClient): Promise<{ db: Db; dep
     },
     loadProduct: async (group) => {
       const context = (group.product_context ?? {}) as Record<string, unknown>;
+      if (context.external_product_key === "ai-ads-masterclass-profit-kit") {
+        return { title: "AI Ads Automation Masterclass plus AI Ads Profit Kit", priceKobo: 1_999_900, available: true };
+      }
+      if (context.external_product_key === "ai-ads-automation-masterclass") {
+        return { title: "AI Ads Automation Masterclass", priceKobo: 1_499_900, available: true };
+      }
       if (group.product_type === "course" || group.product_type === "legacy") {
         // Legacy groups (0060 backfill) resolve through their course link,
         // exactly as fulfilBankTransfer below already treats them. Their

@@ -303,16 +303,8 @@ await test("3. abandoned checkout: only after the inactivity period and a Paysta
   assert.equal(h.db.t("payment_recovery_attempts")[1].group_id, h.group().id);
 });
 
-await test("3b. certificate and bundle attempts can retry without treating the first course price as the order price", async () => {
-  const h = harness({
-    verify: () => ok("failed"),
-    product: { title: "Learning Path Certificate", priceKobo: 5_000_000, available: true },
-  });
-  h.deps.loadProduct = async (group) => ({
-    title: group.product_title,
-    priceKobo: group.product_id === "path-123" ? 750_000 : 2_500_000,
-    available: true,
-  });
+await test("3b. only AI Ads course and bundle enter recovery; certificate and other bundles do not", async () => {
+  const h = harness({ verify: () => ok("failed") });
   const captured = await engine.registerCheckoutAttempt(h.db, h.deps, {
     reference: "ref_certificate",
     email: "certificate@example.com",
@@ -322,37 +314,24 @@ await test("3b. certificate and bundle attempts can retry without treating the f
     productId: "path-123",
     productTitle: "Learning Path Certificate",
     amountKobo: 750_000,
-    productContext: {
-      learning_path_id: "path-123",
-      learning_path_slug: "growth-path",
-      callback_path: "/learn/growth-path?payment=success",
-    },
+    productContext: { learning_path_id: "path-123" },
   });
-  assert.equal(captured.ok, true);
-  assert.equal(h.group().product_type, "certificate");
-  assert.equal(h.group().product_id, "path-123");
-  assert.equal(h.group().course_id, null);
-  const retry = await engine.createRetryCheckout(h.db, h.deps, h.group().retry_token);
-  assert.equal(retry.kind, "redirect", "certificate retry must not require a course_id");
-  assert.equal(h.calls.init[0].amountKobo, 750_000, "retry reloads the current server-side certificate price");
-  assert.equal(h.calls.init[0].group.product_type, "certificate");
-  assert.equal(h.calls.pendingTx.length, 1);
-
+  assert.equal(captured.ok, false);
+  assert.equal(captured.reason, "not_recovery_product");
   const bundle = await engine.registerCheckoutAttempt(h.db, h.deps, {
     reference: "ref_bundle",
     email: "bundle@example.com",
-    courseId: "course-primary",
+    courseId: "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb",
     productType: "bundle",
-    productId: "bundle-123",
-    productTitle: "Complete Bundle",
-    amountKobo: 2_500_000,
-    productContext: { bundle_id: "bundle-123", course_ids: ["course-primary", "course-secondary"] },
+    productId: "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb",
+    productTitle: "AI Ads Automation Masterclass plus AI Ads Profit Kit",
+    amountKobo: 1_999_900,
+    productContext: { external_product_key: "ai-ads-masterclass-profit-kit" },
   });
   assert.equal(bundle.ok, true);
-  const bundleRetry = await engine.createRetryCheckout(h.db, h.deps, h.db.t("payment_recovery_groups").find((g) => g.product_id === "bundle-123").retry_token);
+  const bundleRetry = await engine.createRetryCheckout(h.db, h.deps, h.group().retry_token);
   assert.equal(bundleRetry.kind, "redirect");
-  assert.equal(h.calls.init[1].amountKobo, 2_500_000, "bundle amount is not replaced by a single course price");
-  assert.equal(h.calls.init[1].group.product_type, "bundle");
+  assert.equal(h.calls.init[0].amountKobo, 1_999_900, "bundle amount kept");
 });
 
 await test("4. pending transaction: never failed, never abandoned, keeps reconciling", async () => {
@@ -423,8 +402,9 @@ await test("6. multiple attempts: one order, one sequence, any success closes it
     reference: "ref_x", email: "ada@example.com", courseId: "9818cf69-4158-40b5-8926-54a3be38f306",
     productTitle: "Build Software", amountKobo: 4_999_900,
   });
-  assert.ok(other.ok);
-  assert.equal(h.db.t("payment_recovery_groups").length, 2);
+  assert.equal(other.ok, false, "other products never enter recovery");
+  assert.equal(other.reason, "not_recovery_product");
+  assert.equal(h.db.t("payment_recovery_groups").length, 1);
 });
 
 await test("7. bank transfer claimed: stays pending, no access, no revenue", async () => {

@@ -6,6 +6,7 @@ import { isMissingRelationError } from "@/lib/schema-guard";
 import { buildRecoveryDeps } from "@/lib/payment-recovery/server";
 import { runRecoveryCycle } from "@/lib/payment-recovery/engine";
 import { pullPaymentPageAttempts } from "@/lib/payment-recovery/page-pull";
+import { recordRecoveryCycle } from "@/lib/payment-recovery/health";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,12 +28,21 @@ export async function GET(request: NextRequest) {
   try {
     const pagePull = await pullPaymentPageAttempts(db, deps, admin);
     const result = await runRecoveryCycle(db, deps);
+    const health = await recordRecoveryCycle(db, deps, {
+      pagePullError: pagePull.error,
+      reconcileOk: result.reconcile.ok !== false,
+      messagesOk: result.messages.ok !== false,
+      due: result.messages.ok ? result.messages.due : 0,
+      sent: result.messages.ok ? result.messages.sent : 0,
+      failed: result.messages.ok ? result.messages.failed : 0,
+      summary: { pagePull, reconcile: result.reconcile, messages: result.messages },
+    }).catch(() => null);
     secureLog("info", "cron/payment-recovery", "done", {
       pagePull,
       reconcile: result.reconcile,
       messages: result.messages,
     } as unknown as Record<string, unknown>);
-    return NextResponse.json({ enabled: true, pagePull, ...result });
+    return NextResponse.json({ enabled: true, pagePull, health, ...result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (isMissingRelationError(message)) {

@@ -41,6 +41,35 @@ export function isExcludedRecoveryEmail(email: string | null | undefined) {
   return RECOVERY_EXCLUDED_EMAILS.includes(email.trim().toLowerCase());
 }
 
+/**
+ * Recovery coverage (owner correction 2026-12-21): ONLY the AI Ads
+ * Automation Masterclass (₦14,999) and the Masterclass+Profit Kit
+ * bundle (₦19,999), including any future payment link for them.
+ * No recovery for upsells or Agency: Vault, Profit Kit alone, Agency
+ * at any price, or any other product.
+ */
+export function isRecoveryEligibleGroup(group: {
+  provider?: string | null;
+  amount_kobo: number;
+  product_title?: string | null;
+  product_id?: string | null;
+  course_id?: string | null;
+  product_context?: Record<string, unknown> | null;
+}) {
+  if (group.provider === "bachs") return true; // USD Masterclass/bundle sequence unchanged
+  if (group.amount_kobo !== 1_499_900 && group.amount_kobo !== 1_999_900) return false;
+  const key = String(group.product_context?.external_product_key ?? "").toLowerCase();
+  const title = (group.product_title ?? "").toLowerCase();
+  return (
+    key === "ai-ads-automation-masterclass" ||
+    key === "ai-ads-masterclass-profit-kit" ||
+    key === "generic_paystack" ||
+    group.course_id === "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb" ||
+    group.product_id === "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb" ||
+    title.includes("ai ads automation masterclass")
+  );
+}
+
 /** The one allowed recipient of the admin "send test Email 1" action. */
 export const RECOVERY_TEST_RECIPIENT = "bamzonline01@gmail.com";
 
@@ -123,6 +152,13 @@ export function recoveryPaymentUrl(params: {
     return `${RECOVERY_AI_AD_PAGE_URL}?utm_source=email&utm_medium=recovery&utm_content=recovery${emailNumber}`;
   }
 
+  const slug =
+    typeof params.productContext?.external_payment_page_slug === "string"
+      ? params.productContext.external_payment_page_slug.trim().toLowerCase()
+      : "";
+  if (slug && /^[a-z0-9][a-z0-9-]*$/.test(slug)) {
+    return `https://paystack.shop/pay/${slug}`;
+  }
   return `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${emailNumber}`;
 }
 
@@ -160,6 +196,8 @@ export type RecoveryConfig = {
   /** Stop verifying attempts older than this. */
   verifyMaxAgeMs: number;
   batchLimit: number;
+  /** Steady pacing between sends so growth never bursts Resend limits. */
+  sendPacingMs: number;
   /**
    * USD (Bachs) recovery SENDING gate. Default OFF: checkout.expired
    * ingestion, verification, suppression and scheduling run, but no USD
@@ -298,6 +336,7 @@ export function readRecoveryConfig(
     verifyIntervalMs: num(env, "PAYMENT_RECOVERY_VERIFY_INTERVAL_MINUTES", 5) * MIN,
     verifyMaxAgeMs: 7 * 24 * HOUR,
     batchLimit: Math.min(Math.max(num(env, "PAYMENT_RECOVERY_BATCH_LIMIT", 40), 1), 200),
+    sendPacingMs: Math.min(num(env, "PAYMENT_RECOVERY_SEND_PACING_MS", 600), 10_000),
     bachsSendingEnabled: flag(env, "BACHS_RECOVERY_SENDING_ENABLED", false),
     bachsSendWindow: {
       startMinutes: num(env, "BACHS_RECOVERY_WINDOW_START_MINUTES", 8 * 60 + 30),
