@@ -21,7 +21,7 @@ export const RECOVERY_BUSINESS = {
  * Override with the PAYMENT_RECOVERY_FROM env var; every other mail type
  * (purchase emails, auth, announcements) keeps the global Resend sender.
  */
-export const RECOVERY_FROM_DEFAULT = "Bamidele <courses@digitalskillx.com>";
+export const RECOVERY_FROM_DEFAULT = "Bamidele Oyelami <courses@digitalskillx.com>";
 
 export function recoveryFromAddress(
   env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
@@ -60,12 +60,71 @@ export const RECOVERY_TEST_GROUP_EMAIL = "bamzonline01+recoverytest@gmail.com";
 export const RECOVERY_TEST_COURSE_ID = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
 
 /**
- * WordPress recovery payment page. Every recovery email links here
- * instead of the DigitalSkillX tokenised retry route: the page has no
- * login, no account check and no enrolled-email logic — the buyer pays
- * online via Paystack or by direct OPay transfer from that one page.
+ * WordPress recovery payment page, kept for Nigerian products outside
+ * the Masterclass/bundle/Vault/Agency rules below.
  */
 export const RECOVERY_PAYMENT_PAGE_URL = "https://aimoneycode.com.ng/complete-your-payment/";
+
+/** Masterclass/bundle recovery CTA (owner directive 2026-12-21). */
+export const RECOVERY_AI_AD_PAGE_URL = "https://aimoneycode.com.ng/ai-ad/";
+
+/** Live Paystack links kept for Vault and Agency abandoners. */
+export const RECOVERY_VAULT_PAYSTACK_URL = "https://paystack.shop/pay/done-for-you-vault";
+export const RECOVERY_AGENCY_BUYER_PAYSTACK_URL = "https://paystack.shop/pay/ai-ad-agency-program";
+export const RECOVERY_AGENCY_PUBLIC_PAYSTACK_URL =
+  "https://paystack.shop/pay/ai-ad-agency-program-public";
+
+/**
+ * The {payment_link} for a Nigerian recovery email.
+ *
+ * Course (₦14,999) and bundle (₦19,999) abandoners go back to the
+ * /ai-ad/ sales page, tagged utm_source=email&utm_medium=recovery
+ * with utm_content=recoveryN for Email N (1-30). Vault and Agency
+ * abandoners keep the live Paystack link for the product (and, for
+ * Agency, the price) they tried to buy. Any other Nigerian product
+ * keeps the previous complete-your-payment page link.
+ */
+export function recoveryPaymentUrl(params: {
+  amountKobo: number;
+  emailNumber: number;
+  productTitle?: string | null;
+  productId?: string | null;
+  courseId?: string | null;
+  productContext?: Record<string, unknown> | null;
+}) {
+  const emailNumber = Math.min(Math.max(Math.trunc(params.emailNumber) || 1, 1), 30);
+  const key =
+    typeof params.productContext?.external_product_key === "string"
+      ? params.productContext.external_product_key.toLowerCase()
+      : "";
+  const title = (params.productTitle ?? "").toLowerCase();
+  const amount = params.amountKobo;
+
+  const isVault =
+    key.includes("vault") || title.includes("sales vault") || amount === 999_900;
+  if (isVault) return RECOVERY_VAULT_PAYSTACK_URL;
+
+  const isAgency =
+    key.includes("agency") || title.includes("agency") || amount === 2_999_900 || amount === 3_999_900;
+  if (isAgency) {
+    return amount === 3_999_900
+      ? RECOVERY_AGENCY_PUBLIC_PAYSTACK_URL
+      : RECOVERY_AGENCY_BUYER_PAYSTACK_URL;
+  }
+
+  const isCourseOrBundle =
+    (amount === 1_499_900 || amount === 1_999_900) &&
+    (key === "ai-ads-automation-masterclass" ||
+      key === "ai-ads-masterclass-profit-kit" ||
+      params.courseId === RECOVERY_TEST_COURSE_ID ||
+      params.productId === RECOVERY_TEST_COURSE_ID ||
+      title.includes("ai ads automation masterclass"));
+  if (isCourseOrBundle) {
+    return `${RECOVERY_AI_AD_PAGE_URL}?utm_source=email&utm_medium=recovery&utm_content=recovery${emailNumber}`;
+  }
+
+  return `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${emailNumber}`;
+}
 
 /**
  * International (USD) recovery payment page. USD recovery emails link
@@ -141,8 +200,10 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /**
- * Nigerian recovery has three emails: 30 minutes after failure, then 24 and
- * 48 hours after the first email. Follow-ups are clamped to the Lagos window.
+ * Nigerian recovery: 30 emails. Email 1 at 30 minutes after abandoning,
+ * Email 2 at 24 hours, Email 3 at 48 hours, Emails 4-30 one a day on
+ * Days 3-29 at 09:00 Africa/Lagos (scheduleAfter enforces the 09:00
+ * Lagos send and never two emails on the same Lagos day).
  */
 export const RECOVERY_SEQUENCE = [
   { step: "initial", afterInitialHours: 0 },
@@ -159,6 +220,22 @@ export const RECOVERY_SEQUENCE = [
   { step: "reminder_216h", afterInitialHours: 264 },
   { step: "reminder_240h", afterInitialHours: 288 },
   { step: "reminder_264h", afterInitialHours: 312 },
+  { step: "reminder_288h", afterInitialHours: 336 },
+  { step: "reminder_312h", afterInitialHours: 360 },
+  { step: "reminder_336h", afterInitialHours: 384 },
+  { step: "reminder_360h", afterInitialHours: 408 },
+  { step: "reminder_384h", afterInitialHours: 432 },
+  { step: "reminder_408h", afterInitialHours: 456 },
+  { step: "reminder_432h", afterInitialHours: 480 },
+  { step: "reminder_456h", afterInitialHours: 504 },
+  { step: "reminder_480h", afterInitialHours: 528 },
+  { step: "reminder_504h", afterInitialHours: 552 },
+  { step: "reminder_528h", afterInitialHours: 576 },
+  { step: "reminder_552h", afterInitialHours: 600 },
+  { step: "reminder_576h", afterInitialHours: 624 },
+  { step: "reminder_600h", afterInitialHours: 648 },
+  { step: "reminder_624h", afterInitialHours: 672 },
+  { step: "reminder_648h", afterInitialHours: 696 },
 ] as const;
 
 /** The international Bachs cadence is unchanged by the shorter NGN sequence. */

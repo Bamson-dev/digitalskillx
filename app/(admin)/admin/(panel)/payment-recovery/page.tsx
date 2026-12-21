@@ -96,9 +96,14 @@ export default async function PaymentRecoveryPage({ searchParams }: { searchPara
           </p>
         </div>
         <div className="flex gap-2">
-          <form action={sendTestRecoveryEmailAction}>
-            <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends Email 1 of the recovery sequence to bamzonline01@gmail.com only. Creates no customer record.">
-              Send test Email 1 to Bamidele
+          <form action={sendTestRecoveryEmailAction} className="flex gap-1">
+            <select name="email_number" defaultValue="1" className="h-10 rounded-lg border border-app px-2 text-sm" title="Recovery email to test">
+              {Array.from({ length: 30 }, (_, i) => (
+                <option key={i + 1} value={i + 1}>Email {i + 1}</option>
+              ))}
+            </select>
+            <button className="rounded-lg border border-app px-3 py-2 text-sm font-medium" title="Sends the selected recovery email to bamzonline01@gmail.com only. Creates no customer record.">
+              Send test to Bamidele
             </button>
           </form>
           <form action={sendUsdTestEmailAction} className="flex gap-1">
