@@ -212,6 +212,7 @@ export async function sendStudentPasswordReset(emailRaw: string): Promise<{
       to: email,
       subject: tpl.subject,
       html: tpl.html,
+      allowInternal: true,
     });
 
     if ("skipped" in result && result.skipped) {

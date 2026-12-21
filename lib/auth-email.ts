@@ -90,6 +90,7 @@ async function sendAuthLinkEmail(params: {
     to: normalized,
     subject: tpl.subject,
     html: tpl.html,
+    allowInternal: true,
   });
 
   if ("skipped" in result && result.skipped) {

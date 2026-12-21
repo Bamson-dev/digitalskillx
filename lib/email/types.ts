@@ -9,6 +9,9 @@ export type SendEmailParams = {
   replyTo?: string;
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  /** Auth/system mail to an internal address (e.g. admin password reset).
+   * Customer email never sets this: internal recipients are skipped. */
+  allowInternal?: boolean;
   tags?: Array<{ name: string; value: string }>;
   attachments?: Array<{
     filename: string;
