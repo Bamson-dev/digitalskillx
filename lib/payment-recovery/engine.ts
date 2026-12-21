@@ -109,6 +109,7 @@ export type RecoveryDeps = {
     to: string;
     subject: string;
     html: string;
+    text?: string;
     from?: string;
     replyTo?: string;
     idempotencyKey: string;
@@ -994,6 +995,7 @@ async function deliver(
     to: group.customer_email,
     subject: email.subject,
     html: email.html,
+    text: email.text,
     replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/${group.id}/${step}/${manualSeq}`,
     tags: [
@@ -1616,6 +1618,7 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps, emailNum
     to: RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
     html: email.html,
+    text: email.text,
     replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/${claimId}`,
     tags: [
@@ -1735,6 +1738,7 @@ export async function sendUsdRecoveryTestEmail(db: Db, deps: RecoveryDeps, step:
     to: USD_RECOVERY_TEST_RECIPIENT,
     subject: email.subject,
     html: email.html,
+    text: email.text,
     replyTo: "Bamzonline01@gmail.com",
     idempotencyKey: `payment-recovery/test-usd-${step}/${today}/${deps.now()}`,
     tags: [
