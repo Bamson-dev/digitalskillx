@@ -7,7 +7,7 @@
  * attempt, or a confirmed bank transfer, closes the whole group and stops all email.
  */
 import {
-  RECOVERY_PAYMENT_PAGE_URL,
+  recoveryPaymentUrl,
   RECOVERY_SEQUENCE,
   USD_RECOVERY_SEQUENCE,
   RECOVERY_TEST_COURSE_ID,
@@ -960,7 +960,14 @@ async function deliver(
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${Math.max(sequenceIndex(step, group), 0) + 1}`,
+    paymentUrl: recoveryPaymentUrl({
+      amountKobo: group.amount_kobo,
+      emailNumber: Math.max(sequenceIndex(step, group), 0) + 1,
+      productTitle: group.product_title,
+      productId: group.product_id,
+      courseId: group.course_id,
+      productContext: group.product_context,
+    }),
     optOutUrl: links.optOutUrl,
     reason: group.failed_at ? "failed" : "abandoned",
         productSummary: await loadProductSummary(db, group.course_id),
@@ -1518,8 +1525,8 @@ async function ensureRecoveryTestGroup(db: Db, deps: RecoveryDeps): Promise<Grou
  * is no caller-supplied recipient, and it refuses outright if the
  * configured recipient is ever changed away from the owner's address.
  * The email renders against the dedicated test group (see
- * ensureRecoveryTestGroup): its payment link is the WordPress recovery
- * payment page, like every sequence email, and its opt-out link is the
+ * ensureRecoveryTestGroup): its payment link is the /ai-ad/ recovery1
+ * link, like a course Email 1, and its opt-out link is the
  * real tokenised URL for that group.
  */
 export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
@@ -1539,7 +1546,14 @@ export async function sendRecoveryTestEmail(db: Db, deps: RecoveryDeps) {
     productTitle: group.product_title,
     amountKobo: group.amount_kobo,
     bankReference: group.bank_reference,
-    paymentUrl: `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery1`,
+    paymentUrl: recoveryPaymentUrl({
+      amountKobo: group.amount_kobo,
+      emailNumber: 1,
+      productTitle: group.product_title,
+      productId: group.product_id,
+      courseId: group.course_id,
+      productContext: group.product_context,
+    }),
     optOutUrl: links.optOutUrl,
     reason: "abandoned",
   });

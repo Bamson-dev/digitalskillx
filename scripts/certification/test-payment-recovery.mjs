@@ -16,7 +16,7 @@ const ts = (rel) => pathToFileURL(join(root, rel)).href;
 const src = (rel) => readFileSync(join(root, rel), "utf8");
 
 const engine = await import(ts("lib/payment-recovery/engine.ts"));
-const { readRecoveryConfig, formatNaira, clampToSendWindow } = await import(ts("lib/payment-recovery/config.ts"));
+const { readRecoveryConfig, formatNaira, clampToSendWindow, recoveryPaymentUrl } = await import(ts("lib/payment-recovery/config.ts"));
 const { classifyVerification } = await import(ts("lib/payment-recovery/status.ts"));
 const { verifySvixSignature } = await import(ts("lib/payment-recovery/svix.ts"));
 const { computeRecoveryAnalytics } = await import(ts("lib/payment-recovery/analytics.ts"));
@@ -204,6 +204,35 @@ async function test(name, fn) {
 }
 
 /* ------------------------------------------------------------------------ */
+await test("payment_link rules: course/bundle /ai-ad/ recoveryN, vault/agency live Paystack", async () => {
+  assert.equal(
+    recoveryPaymentUrl({ amountKobo: 1_499_900, emailNumber: 1, productTitle: "AI Ads Automation Masterclass", courseId: COURSE }),
+    "https://aimoneycode.com.ng/ai-ad/?utm_source=email&utm_medium=recovery&utm_content=recovery1",
+  );
+  assert.equal(
+    recoveryPaymentUrl({ amountKobo: 1_999_900, emailNumber: 14, productTitle: "AI Ads Automation Masterclass plus AI Ads Profit Kit", productContext: { external_product_key: "ai-ads-masterclass-profit-kit" } }),
+    "https://aimoneycode.com.ng/ai-ad/?utm_source=email&utm_medium=recovery&utm_content=recovery14",
+  );
+  assert.equal(
+    recoveryPaymentUrl({ amountKobo: 999_900, emailNumber: 1, productTitle: "The Done-For-You Sales Vault" }),
+    "https://paystack.shop/pay/done-for-you-vault",
+  );
+  assert.equal(
+    recoveryPaymentUrl({ amountKobo: 2_999_900, emailNumber: 1, productTitle: "AI Ad Agency Program" }),
+    "https://paystack.shop/pay/ai-ad-agency-program",
+  );
+  assert.equal(
+    recoveryPaymentUrl({ amountKobo: 3_999_900, emailNumber: 1, productTitle: "AI Ad Agency Program" }),
+    "https://paystack.shop/pay/ai-ad-agency-program-public",
+  );
+  // A different ₦14,999 product is not sent to the Masterclass page.
+  assert.match(
+    recoveryPaymentUrl({ amountKobo: 1_499_900, emailNumber: 2, productTitle: "Build Software With AI" }),
+    /complete-your-payment\/\?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery2$/,
+  );
+});
+
+/* ------------------------------------------------------------------------ */
 await test("1. successful payment: fulfils once, no recovery email", async () => {
   const h = harness({ verify: () => ok("success") });
   await h.start("ref_ok");
@@ -240,7 +269,7 @@ await test("2. confirmed failed payment: Email 1 after 30 minutes — approved l
   assert.match(e.html, /Hi Ada,/);
   assert.match(e.html, /I noticed you started paying for/);
   assert.match(e.html, /complete your payment here/);
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery\d+"/, "payment section links to the WordPress payment page");
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/ai-ad\/\?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"/, "course Email 1 links to /ai-ad/ with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
   assert.match(e.html, /Bamidele<\/p>/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
@@ -586,11 +615,11 @@ await test("fourteen NGN emails at 30m, 24h, 48h then Days 3-13 9am Lagos", asyn
   assert.equal(clampToSendWindow(Date.parse("2026-11-24T21:30:00Z")), Date.parse("2026-11-25T06:00:00Z"), "22:30 Lagos waits until 07:00 next day");
   assert.doesNotMatch(h.calls.emails[0].html, /0125912341|Autoquicky Limited|Wema Bank/);
   // Every email is the plain approved letter: the payment section linking
-  // to the WordPress payment page at the CTA, Bamidele sign-off, WhatsApp
+  // to /ai-ad/ at the CTA, Bamidele sign-off, WhatsApp
   // footer line and the tokenised opt-out last — and none of the old
   // shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
-    assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery\d+"/, `email ${i + 1} payment section links to the WordPress payment page`);
+    assert.ok(e.html.includes(`Finish your payment here: <a href="https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery${i + 1}"`), `email ${i + 1} payment section links to /ai-ad/ with recovery${i + 1} UTM`);
     assert.match(e.html, /complete your payment here/, `email ${i + 1} has the payment anchor text`);
     assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, `email ${i + 1} has the full payment-section sentence`);
     assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
@@ -1256,7 +1285,7 @@ await test("test addresses are excluded: no group, no email, in-flight test grou
   assert.equal(h2.db.t("payment_recovery_groups")[0].is_open, false, "manual path closes the test group");
 });
 
-await test("admin test-send: Email 1 to the owner only, WP payment link + tokenised opt-out from a dedicated test group", async () => {
+await test("admin test-send: Email 1 to the owner only, /ai-ad/ recovery1 link + tokenised opt-out from a dedicated test group", async () => {
   const h = harness({ verify: () => ok("failed") });
   const r = await engine.sendRecoveryTestEmail(h.db, h.deps);
   assert.equal(r.ok, true);
@@ -1265,11 +1294,11 @@ await test("admin test-send: Email 1 to the owner only, WP payment link + tokeni
   assert.equal(e.to, "bamzonline01@gmail.com", "test send goes to the owner's address only");
   assert.equal(e.subject, "Bamidele, did something go wrong?");
   assert.match(e.html, /Hi Bamidele,/);
-  // The payment link is the WordPress recovery payment page — the same
-  // link every sequence email carries. The opt-out stays the real
+  // The payment link is the /ai-ad/ recovery1 link — the same link a
+  // course Email 1 carries. The opt-out stays the real
   // tokenised URL for the test group.
   assert.match(e.html, /Here&#39;s your payment link:/, "exact Email 1 copy line before the link");
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/\?utm_source=email&amp;utm_campaign=payment_recovery&amp;utm_content=recovery1"/, "payment link is the WordPress payment page with recovery1 UTM");
+  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/ai-ad\/\?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"/, "payment link is /ai-ad/ with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the test email");
   assert.doesNotMatch(e.html, /digitalskillx\.com\/course\//, "no plain course-page link anywhere in the test email");
   const optOutMatch = e.html.match(/\/api\/payment-recovery\/opt-out\?t=([0-9a-f]{48})/);

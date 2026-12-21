@@ -60,12 +60,71 @@ export const RECOVERY_TEST_GROUP_EMAIL = "bamzonline01+recoverytest@gmail.com";
 export const RECOVERY_TEST_COURSE_ID = "4e2a16b5-bbfb-4a00-939c-87c7eb5f2afb";
 
 /**
- * WordPress recovery payment page. Every recovery email links here
- * instead of the DigitalSkillX tokenised retry route: the page has no
- * login, no account check and no enrolled-email logic — the buyer pays
- * online via Paystack or by direct OPay transfer from that one page.
+ * WordPress recovery payment page, kept for Nigerian products outside
+ * the Masterclass/bundle/Vault/Agency rules below.
  */
 export const RECOVERY_PAYMENT_PAGE_URL = "https://aimoneycode.com.ng/complete-your-payment/";
+
+/** Masterclass/bundle recovery CTA (owner directive 2026-12-21). */
+export const RECOVERY_AI_AD_PAGE_URL = "https://aimoneycode.com.ng/ai-ad/";
+
+/** Live Paystack links kept for Vault and Agency abandoners. */
+export const RECOVERY_VAULT_PAYSTACK_URL = "https://paystack.shop/pay/done-for-you-vault";
+export const RECOVERY_AGENCY_BUYER_PAYSTACK_URL = "https://paystack.shop/pay/ai-ad-agency-program";
+export const RECOVERY_AGENCY_PUBLIC_PAYSTACK_URL =
+  "https://paystack.shop/pay/ai-ad-agency-program-public";
+
+/**
+ * The {payment_link} for a Nigerian recovery email.
+ *
+ * Course (₦14,999) and bundle (₦19,999) abandoners go back to the
+ * /ai-ad/ sales page, tagged utm_source=email&utm_medium=recovery
+ * with utm_content=recoveryN for Email N (1-14). Vault and Agency
+ * abandoners keep the live Paystack link for the product (and, for
+ * Agency, the price) they tried to buy. Any other Nigerian product
+ * keeps the previous complete-your-payment page link.
+ */
+export function recoveryPaymentUrl(params: {
+  amountKobo: number;
+  emailNumber: number;
+  productTitle?: string | null;
+  productId?: string | null;
+  courseId?: string | null;
+  productContext?: Record<string, unknown> | null;
+}) {
+  const emailNumber = Math.min(Math.max(Math.trunc(params.emailNumber) || 1, 1), 14);
+  const key =
+    typeof params.productContext?.external_product_key === "string"
+      ? params.productContext.external_product_key.toLowerCase()
+      : "";
+  const title = (params.productTitle ?? "").toLowerCase();
+  const amount = params.amountKobo;
+
+  const isVault =
+    key.includes("vault") || title.includes("sales vault") || amount === 999_900;
+  if (isVault) return RECOVERY_VAULT_PAYSTACK_URL;
+
+  const isAgency =
+    key.includes("agency") || title.includes("agency") || amount === 2_999_900 || amount === 3_999_900;
+  if (isAgency) {
+    return amount === 3_999_900
+      ? RECOVERY_AGENCY_PUBLIC_PAYSTACK_URL
+      : RECOVERY_AGENCY_BUYER_PAYSTACK_URL;
+  }
+
+  const isCourseOrBundle =
+    (amount === 1_499_900 || amount === 1_999_900) &&
+    (key === "ai-ads-automation-masterclass" ||
+      key === "ai-ads-masterclass-profit-kit" ||
+      params.courseId === RECOVERY_TEST_COURSE_ID ||
+      params.productId === RECOVERY_TEST_COURSE_ID ||
+      title.includes("ai ads automation masterclass"));
+  if (isCourseOrBundle) {
+    return `${RECOVERY_AI_AD_PAGE_URL}?utm_source=email&utm_medium=recovery&utm_content=recovery${emailNumber}`;
+  }
+
+  return `${RECOVERY_PAYMENT_PAGE_URL}?utm_source=email&utm_campaign=payment_recovery&utm_content=recovery${emailNumber}`;
+}
 
 /**
  * International (USD) recovery payment page. USD recovery emails link
