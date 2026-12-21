@@ -55,6 +55,7 @@ export async function sendViaResend(
       to: recipients,
       subject: params.subject,
       html: params.html,
+      ...(params.text ? { text: params.text } : {}),
       replyTo: params.replyTo ?? sender.replyTo,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(params.tags?.length ? { tags: params.tags } : {}),

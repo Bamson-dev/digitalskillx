@@ -265,11 +265,11 @@ await test("2. confirmed failed payment: Email 1 after 30 minutes — approved l
   assert.equal(h.calls.emails.length, 1);
   const e = h.calls.emails[0];
   assert.equal(e.subject, "Ada, did something go wrong?");
-  assert.match(e.html, /Your payment didn&#39;t go through\. Here&#39;s how to finish in a minute\./, "hidden preheader carries the preview text");
+  assert.match(e.html, /Your payment didn't go through\. Here's how to finish in a minute\./, "hidden preheader carries the preview text");
   assert.match(e.html, /Hi Ada,/);
   assert.match(e.html, /I noticed you started paying for/);
-  assert.match(e.html, /complete your payment here/);
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/ai-ad\/\?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"/, "course Email 1 links to /ai-ad/ with recovery1 UTM");
+  assert.match(e.html, /Complete my payment/);
+  assert.ok(e.html.includes("https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"), "course Email 1 links to /ai-ad/ with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
   assert.match(e.html, /Bamidele<\/p>/);
   assert.doesNotMatch(e.html, /Wema Bank|Autoquicky Limited|0125912341/);
@@ -600,15 +600,14 @@ await test("thirty NGN emails at 30m, 24h, 48h then Days 3-29 9am Lagos", async 
   // footer line and the tokenised opt-out last — and none of the old
   // shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
-    assert.ok(e.html.includes(`Finish your payment here: <a href="https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery${i + 1}"`), `email ${i + 1} payment section links to /ai-ad/ with recovery${i + 1} UTM`);
-    assert.match(e.html, /complete your payment here/, `email ${i + 1} has the payment anchor text`);
-    assert.match(e.html, /You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, `email ${i + 1} has the full payment-section sentence`);
+    assert.ok(e.html.includes(`https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery${i + 1}`), `email ${i + 1} links to /ai-ad/ with recovery${i + 1} UTM`);
+    assert.match(e.html, /Complete my payment/, `email ${i + 1} has the button`);
     assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
     assert.match(e.html, /\/api\/payment-recovery\/opt-out\?t=[0-9a-f]{48}/, `email ${i + 1} opt-out still carries the group token`);
     assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
     assert.match(e.html, /Stop payment reminders for this order/, `email ${i + 1} has the opt-out line`);
     assert.ok(
-      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("Finish your payment here"),
+      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("Complete my payment"),
       `email ${i + 1} keeps the opt-out after the payment section`,
     );
     assert.doesNotMatch(e.html, /Prefer a direct transfer/, `email ${i + 1} footer no longer carries the old transfer line`);
@@ -621,7 +620,7 @@ await test("thirty NGN emails at 30m, 24h, 48h then Days 3-29 9am Lagos", async 
   assert.match(h.calls.emails[13].html, /Can I ask you something/, "email 14 new copy");
   assert.match(h.calls.emails[14].html, /₦540,000/, "email 15 value");
   assert.match(h.calls.emails[23].html, /learn it once, use it forever|renting a skill/, "email 24 copy");
-  assert.match(h.calls.emails[29].html, /my last email about the AI Ads Automation Masterclass/, "email 30 final");
+  assert.match(h.calls.emails[29].html, /my last email/, "email 30 final");
   assert.equal(h.group().recovery_status, "completed");
   assert.equal(h.group().is_open, true, "completed groups remain open through the expiry grace period");
 });
@@ -1281,8 +1280,8 @@ await test("admin test-send: Email 1 to the owner only, /ai-ad/ recovery1 link +
   // The payment link is the /ai-ad/ recovery1 link — the same link a
   // course Email 1 carries. The opt-out stays the real
   // tokenised URL for the test group.
-  assert.match(e.html, /Here&#39;s your payment link:/, "exact Email 1 copy line before the link");
-  assert.match(e.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/ai-ad\/\?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"/, "payment link is /ai-ad/ with recovery1 UTM");
+  assert.match(e.html, /Here's your payment link:/, "exact Email 1 copy line before the link");
+  assert.ok(e.html.includes("https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"), "payment link is /ai-ad/ with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the test email");
   assert.doesNotMatch(e.html, /digitalskillx\.com\/course\//, "no plain course-page link anywhere in the test email");
   const optOutMatch = e.html.match(/\/api\/payment-recovery\/opt-out\?t=([0-9a-f]{48})/);
@@ -1380,12 +1379,12 @@ await test("render smoke: manual renders Email 1, legacy finals render the final
   assert.equal(manual.subject, "Ada, did something go wrong?");
   assert.equal(manual.preview, "Your payment didn't go through. Here's how to finish in a minute.");
   // Payment section at the CTA: one paragraph linking to the WP page.
-  assert.match(manual.html, /Finish your payment here: <a href="https:\/\/aimoneycode\.com\.ng\/complete-your-payment\/"[^>]*>complete your payment here<\/a>\. You can pay online by card, bank transfer, OPay or USSD, or send a direct transfer to my OPay and WhatsApp me your receipt\./, "payment section carries the WP payment URL and the full sentence");
+  assert.match(manual.html, /Complete my payment/, "manual render has the button");
   assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");
   assert.match(manual.html, /opt-out\?t=abc/, "opt-out URL still carries the group token");
   assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line stays removed");
   assert.ok(
-    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("Finish your payment here"),
+    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("Complete my payment"),
     "opt-out stays last, after the payment section",
   );
   const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });

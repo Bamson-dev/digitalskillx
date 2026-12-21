@@ -12,6 +12,7 @@
  * opt-out link last. No product table, no team sign-off.
  */
 import { whatsappLink } from "./config";
+import { formatLetter } from "@/lib/email/format-letter";
 
 export type RecoveryStep =
   | "initial"
@@ -392,24 +393,26 @@ export function renderRecoveryEmail(input: RecoveryEmailInput) {
     amountKobo: input.amountKobo,
     bankReference: input.bankReference,
   });
-  const greeting = input.firstName ? `Hi ${esc(input.firstName)},` : "Hi there,";
-
-  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>${esc(subject)}</title></head>
-<body style="margin:0;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
-<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;visibility:hidden;opacity:0">${esc(preview)}</div>
-<div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff">
-<p ${P}>${greeting}</p>
-${letter.paragraphs.map((p) => renderParagraph(p.replaceAll("{product_name}", input.productTitle).replaceAll("{price}", "₦" + Math.round(input.amountKobo/100).toLocaleString("en-NG")), { paymentUrl: input.paymentUrl })).join("\n")}
-<p ${P}>${letter.signOff ? `${esc(letter.signOff)}<br/>` : ""}Bamidele</p>
-${letter.note ? (letter.signOff ? `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#94a3b8">${esc(letter.note)}</p>` : `<p ${P}>${esc(letter.note.replaceAll("{price}", "₦" + Math.round(input.amountKobo/100).toLocaleString("en-NG")))}</p>`) : ""}
-<div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0;text-align:center">
-<p style="margin:0 0 8px;font-size:13px;line-height:1.6"><a href="${esc(wa)}" style="color:#16a34a;font-weight:bold">Questions? Message me here</a></p>
-<p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a></p>
-</div>
-</div></body></html>`;
-
-  return { subject, preview, html };
+  const price = "₦" + Math.round(input.amountKobo / 100).toLocaleString("en-NG");
+  const fill = (t: string) => t.replaceAll("{product_name}", input.productTitle).replaceAll("{price}", price);
+  const footerHtml = `<div style="margin:26px 0 0;padding:16px 0 0;border-top:1px solid #e2e8f0">
+<p style="margin:0 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#1A1A1A"><a href="${esc(wa)}" style="color:#1A1A1A;font-weight:bold">Questions? Message me here</a></p>
+<p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#666666">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#666666">Stop payment reminders for this order</a></p>
+</div>`;
+  const { html, text } = formatLetter({
+    subject,
+    preview,
+    greeting: input.firstName ? `Hi ${input.firstName},` : "Hi there,",
+    paragraphs: letter.paragraphs.map(fill),
+    signOff: letter.signOff ?? "",
+    note: letter.note ? fill(letter.note) : undefined,
+    paymentUrl: input.paymentUrl,
+    buttonLabel: "Complete my payment",
+    footerHtml,
+  });
+  return { subject, preview, html, text: `${text}\n\nQuestions? Message me here: ${wa}\nStop payment reminders for this order: ${input.optOutUrl}` };
 }
+
 LETTERS.initial = { subject: "{first_name}, did something go wrong?", preview: "Your payment didn't go through. Here's how to finish in a minute.", paragraphs: ["I noticed you started paying for {product_name}, but the payment didn't go through.", "First, please don't worry. This happens to a lot of people, and most of the time it has nothing to do with you. Sometimes the bank declines the card for no clear reason. Sometimes the network drops right in the middle of the payment. Sometimes Verve cards act up, and sometimes the OTP simply never arrives.", "The good news is that you can finish in less than a minute. When you open the payment page, you'll see 3 ways to pay. If your card gave you trouble, choose bank transfer and send the amount from your banking app, or choose USSD and pay with a short code from your phone. Both work even when cards are failing.", "Here's your payment link:\n[checkout link]", "As soon as your payment goes through, you'll get an email with your login details, and you can start straight away. You won't have to wait for anyone to approve you or send you anything manually.", "And if something else stopped you, like a question you wanted answered first, or you weren't sure the payment would be safe, just reply to this email. I read my replies myself, and I'll help you sort it out.", "I'd hate for a network problem to be the reason you miss this."], signOff: "", note: "P.S. Your price is still {price}. Bank transfer and USSD are the fastest options if your card failed." };
 LETTERS.followup_3h = { subject: "the real reason your ads aren't selling", preview: "And what more than 190 people are doing about it.", paragraphs: ["Yesterday you were one step away from joining the AI Ads Automation Masterclass, so I want to tell you a little more about why I built it, and why I think it can change things for you.", "Let me guess how it has gone with ads so far. You've boosted a post or two. You spent ₦5,000 here, ₦10,000 there. You got some likes, a few comments asking \"how much?\", and maybe one or two messages. And then nothing. No real sales, and the money was gone.", "If that sounds familiar, I want you to know it isn't your fault, and it doesn't mean ads don't work for your business. Nobody showed you how Facebook really decides who sees your ad, how to reach the people who actually buy, and how to write an ad that makes someone stop scrolling and pay.", "That's what this course is about, and it's why I teach you to use AI to do the heavy work. AI helps you come up with the ideas, write the ad copy, create the visuals and find the right people, so you spend less time guessing and less money on ads that bring nothing.", "Here's what you get when you join:", "The full AI Ads Automation Masterclass, step by step, with lifetime access, so you can go back to any lesson whenever you need it.", "A bonus lesson on how to create multiple Facebook Pages without buying any, so one restricted Page never stops your ads.", "A free 15-minute setup call to help you get started properly.", "Access to our student group, where you can ask questions and see what others are doing.", "A certificate when you finish, issued by Pdigital Marketstore Ltd.", "More than 190 people have already joined. On the page, you'll also see proof of over ₦74 million generated for a brand using AI. That's the kind of result that comes from running ads properly, with the right people seeing the right message.", "You don't need to be good with technology, and you don't need a big budget to start. You need the right steps, and the course gives you those.", "Your spot is still open at {price}. You can pay with card, bank transfer or USSD here:\n[checkout link]", "The moment you pay, your login arrives in your email and you can start today."], signOff: "", note: "P.S. If your payment failed yesterday because of your card, choose bank transfer or USSD this time. They work even when cards don't." };
 LETTERS.help_12h = { subject: "a few honest answers", preview: "The questions that usually stop people at the last step.", paragraphs: ["Two days ago you almost joined the AI Ads Automation Masterclass, so I want to answer the questions that usually stop people at the very last step.", "\"Will this work for my kind of business?\"\nIf you sell anything people can buy, whether it's clothes, food, beauty products, gadgets, services, training or digital products, the course shows you how to reach the people who are most likely to pay for it.", "\"I'm not good with technology. Will I understand it?\"\nYes. The lessons go step by step, and AI does a lot of the hard work for you. If you can use Facebook and WhatsApp, you can follow along.", "\"I don't have much money for ads.\"\nYou don't need a big budget to start. The course helps you stop wasting money on boosted posts, so the money you do spend has a better chance of bringing buyers.", "\"What happens after I pay?\"\nYou get an email with your login straight away. You open your dashboard, start the first lesson, and book your free 15-minute setup call.", "\"What if I get stuck?\"\nYou're never on your own. You can ask questions in the student group, and you have your setup call to help you start properly.", "If you have a question that isn't here, reply to this email and I'll answer you myself.", "Your spot is still open at {price}:\n[checkout link]"], signOff: "" };

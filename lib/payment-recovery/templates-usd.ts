@@ -228,5 +228,5 @@ ${letter.paragraphs.map(renderParagraph).join("\n")}
 <p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">You received this email because you started a purchase on DigitalSkillX.<br/><a href="${esc(input.optOutUrl)}" style="color:#94a3b8">Stop payment reminders for this order</a></p>
 </div>
 </div></body></html>`;
-  return { subject: letter.subject, preview: letter.preview, html };
+  return { subject: letter.subject, preview: letter.preview, html, text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() };
 }
