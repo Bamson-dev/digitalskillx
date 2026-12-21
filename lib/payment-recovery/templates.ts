@@ -407,7 +407,7 @@ export function renderRecoveryEmail(input: RecoveryEmailInput) {
     signOff: letter.signOff ?? "",
     note: letter.note ? fill(letter.note) : undefined,
     paymentUrl: input.paymentUrl,
-    buttonLabel: "Complete my payment",
+    buttonLabel: "GET INSTANT ACCESS NOW →",
     footerHtml,
   });
   return { subject, preview, html, text: `${text}\n\nQuestions? Message me here: ${wa}\nStop payment reminders for this order: ${input.optOutUrl}` };

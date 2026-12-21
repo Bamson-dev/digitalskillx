@@ -268,7 +268,7 @@ await test("2. confirmed failed payment: Email 1 after 30 minutes — approved l
   assert.match(e.html, /Your payment didn't go through\. Here's how to finish in a minute\./, "hidden preheader carries the preview text");
   assert.match(e.html, /Hi Ada,/);
   assert.match(e.html, /I noticed you started paying for/);
-  assert.match(e.html, /Complete my payment/);
+  assert.match(e.html, /GET INSTANT ACCESS NOW/);
   assert.ok(e.html.includes("https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery1"), "course Email 1 links to /ai-ad/ with recovery1 UTM");
   assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, "no retry-route link in the email");
   assert.match(e.html, /Bamidele<\/p>/);
@@ -601,13 +601,13 @@ await test("thirty NGN emails at 30m, 24h, 48h then Days 3-29 9am Lagos", async 
   // shell or the superseded footer transfer line.
   for (const [i, e] of h.calls.emails.entries()) {
     assert.ok(e.html.includes(`https://aimoneycode.com.ng/ai-ad/?utm_source=email&amp;utm_medium=recovery&amp;utm_content=recovery${i + 1}`), `email ${i + 1} links to /ai-ad/ with recovery${i + 1} UTM`);
-    assert.match(e.html, /Complete my payment/, `email ${i + 1} has the button`);
+    assert.match(e.html, /GET INSTANT ACCESS NOW/, `email ${i + 1} has the button`);
     assert.doesNotMatch(e.html, /\/api\/payment-recovery\/retry/, `email ${i + 1} has no retry-route link`);
     assert.match(e.html, /\/api\/payment-recovery\/opt-out\?t=[0-9a-f]{48}/, `email ${i + 1} opt-out still carries the group token`);
     assert.match(e.html, /Questions\? Message me here/, `email ${i + 1} has the WhatsApp footer line`);
     assert.match(e.html, /Stop payment reminders for this order/, `email ${i + 1} has the opt-out line`);
     assert.ok(
-      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("Complete my payment"),
+      e.html.indexOf("Stop payment reminders for this order") > e.html.indexOf("GET INSTANT ACCESS NOW"),
       `email ${i + 1} keeps the opt-out after the payment section`,
     );
     assert.doesNotMatch(e.html, /Prefer a direct transfer/, `email ${i + 1} footer no longer carries the old transfer line`);
@@ -620,7 +620,7 @@ await test("thirty NGN emails at 30m, 24h, 48h then Days 3-29 9am Lagos", async 
   assert.match(h.calls.emails[13].html, /Can I ask you something/, "email 14 new copy");
   assert.match(h.calls.emails[14].html, /₦540,000/, "email 15 value");
   assert.match(h.calls.emails[23].html, /learn it once, use it forever|renting a skill/, "email 24 copy");
-  assert.match(h.calls.emails[29].html, /my last email/, "email 30 final");
+  assert.match(h.calls.emails[29].html, /my last email about the AI Ads Automation Masterclass/, "email 30 final");
   assert.equal(h.group().recovery_status, "completed");
   assert.equal(h.group().is_open, true, "completed groups remain open through the expiry grace period");
 });
@@ -1379,12 +1379,12 @@ await test("render smoke: manual renders Email 1, legacy finals render the final
   assert.equal(manual.subject, "Ada, did something go wrong?");
   assert.equal(manual.preview, "Your payment didn't go through. Here's how to finish in a minute.");
   // Payment section at the CTA: one paragraph linking to the WP page.
-  assert.match(manual.html, /Complete my payment/, "manual render has the button");
+  assert.match(manual.html, /GET INSTANT ACCESS NOW/, "manual render has the button");
   assert.doesNotMatch(manual.html, /\/api\/payment-recovery\/retry/, "no retry-route link in rendered emails");
   assert.match(manual.html, /opt-out\?t=abc/, "opt-out URL still carries the group token");
   assert.doesNotMatch(manual.html, /Prefer a direct transfer/, "footer transfer line stays removed");
   assert.ok(
-    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("Complete my payment"),
+    manual.html.indexOf("Stop payment reminders for this order") > manual.html.indexOf("GET INSTANT ACCESS NOW"),
     "opt-out stays last, after the payment section",
   );
   const legacy = renderRecoveryEmail({ ...base, step: "final_120h" });
