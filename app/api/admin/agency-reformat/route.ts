@@ -19,7 +19,7 @@ export async function POST() {
   if (!apiKey) return NextResponse.json({ error: "Resend not configured" }, { status: 500 });
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
-  const listRes = await fetch("https://api.resend.com/broadcasts", { headers });
+  const listRes = await fetch("https://api.resend.com/broadcasts?limit=100", { headers });
   const list = (await listRes.json()) as { data?: Array<Record<string, unknown>> };
   const broadcasts = list.data ?? [];
   const results: Array<Record<string, unknown>> = [];
@@ -81,5 +81,5 @@ export async function POST() {
     }
     results.push({ n: email.n, status: patch.ok ? "updated" : "failed", code: patch.status, via, scheduledAt });
   }
-  return NextResponse.json({ results });
+  return NextResponse.json({ results, broadcasts: broadcasts.map(b=>({name:b.name,subject:b.subject,status:b.status})) });
 }
