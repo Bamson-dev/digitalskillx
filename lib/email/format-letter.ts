@@ -28,8 +28,9 @@ export function splitParagraph(text: string): string[] {
   return out.length ? out : [text];
 }
 
-function button(url: string, label: string) {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 12px"><tr><td style="background:${RED};border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none">${esc(label)}</a></td></tr></table>`;
+function button(url: string, label: string, underLine = "Or tap here to get access") {
+  const [before, after] = underLine.split("tap here");
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 8px"><tr><td bgcolor="${RED}" style="background-color:${RED};background-image:linear-gradient(${RED},${RED});border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none"><span style="color:#ffffff">${esc(label)}</span></a></td></tr></table><p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#555555">${esc(before)}<a href="${esc(url)}" style="color:#555555;text-decoration:underline">tap here</a>${esc(after ?? "")}</p>`;
 }
 
 export type LetterOptions = {
@@ -99,8 +100,7 @@ export function formatLetter(opts: LetterOptions): { html: string; text: string 
     if (para.includes(marker)) {
       const before = para.split(marker)[0].trim();
       if (before) blocks.push(`<p ${P}>${decorate(before, i)}</p>`);
-      blocks.push(button(opts.paymentUrl, opts.buttonLabel));
-      blocks.push(`<p ${P}><a href="${esc(opts.paymentUrl)}" style="color:#1A1A1A">${esc(opts.paymentUrl)}</a></p>`);
+      blocks.push(button(opts.paymentUrl, opts.buttonLabel, opts.buttonLabel.includes("Agency") ? "Or tap here to join" : "Or tap here to get access"));
       buttonsPlaced += 1;
       continue;
     }
@@ -131,11 +131,9 @@ export function formatLetter(opts: LetterOptions): { html: string; text: string 
     blocks.push(`<p ${P}>${decorate(para, i)}</p>`);
   }
   if (buttonsPlaced === 0) {
-    blocks.push(button(opts.paymentUrl, opts.buttonLabel));
-    blocks.push(`<p ${P}><a href="${esc(opts.paymentUrl)}" style="color:#1A1A1A">${esc(opts.paymentUrl)}</a></p>`);
+    blocks.push(button(opts.paymentUrl, opts.buttonLabel, opts.buttonLabel.includes("Agency") ? "Or tap here to join" : "Or tap here to get access"));
   } else if (buttonsPlaced === 1) {
-    blocks.push(button(opts.paymentUrl, opts.buttonLabel));
-    blocks.push(`<p ${P}><a href="${esc(opts.paymentUrl)}" style="color:#1A1A1A">${esc(opts.paymentUrl)}</a></p>`);
+    blocks.push(button(opts.paymentUrl, opts.buttonLabel, opts.buttonLabel.includes("Agency") ? "Or tap here to join" : "Or tap here to get access"));
   }
 
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${esc(opts.subject)}</title></head>
