@@ -612,6 +612,119 @@ export async function enrollStudentInCourses(
   }
 }
 
+export type CreateStudentAccountResult =
+  | { ok: true; studentId: string; canonicalStudentId: string; isNew: boolean; newlyEnrolled: string[]; enrolledCourseIds: string[]; displayName: string; emailResult?: Awaited<ReturnType<typeof sendStudentWelcomeEmail>> }
+  | { ok: false; error: string; studentId?: string };
+
+/**
+ * The one way student accounts are made: admin backend add-student and the
+ * private enrolment link both call this. Existing account: grant chosen
+ * courses only (no second account, no password change). New account:
+ * Auth user with generated (or supplied) password, profile, automations,
+ * course grant, then the same welcome/credentials email as the backend.
+ */
+export async function createStudentAccountAndEnroll(
+  admin: SupabaseClient<Database>,
+  params: {
+    fullName: string;
+    email: string;
+    password?: string;
+    courseIds: string[];
+    enrolledBy: string;
+    courseNames: string[];
+    siteUrl: string;
+    brandColor?: string;
+  },
+): Promise<CreateStudentAccountResult> {
+  const fullName = params.fullName.trim();
+  const email = params.email.trim().toLowerCase();
+  const validCourseIds = [...new Set(params.courseIds.filter(Boolean))];
+  if (!fullName || !email) return { ok: false, error: "Name and email are required." };
+  if (!isValidStudentEmail(email)) return { ok: false, error: "Enter a valid email address." };
+
+  const existing = await findProfileByEmail(admin, email);
+  if (existing) {
+    if (existing.is_suspended) {
+      return { ok: false, error: "This student account is suspended. Unsuspend them before enrolling.", studentId: existing.id };
+    }
+    if (validCourseIds.length === 0) {
+      return { ok: false, error: "This email is already registered. Select one or more courses below to grant access.", studentId: existing.id };
+    }
+    const { newlyEnrolled } = await grantCourseAccessToStudent(admin, {
+      studentId: existing.id,
+      courseIds: validCourseIds,
+      enrolledBy: params.enrolledBy,
+      fullName: existing.full_name ?? fullName,
+      email: existing.email,
+    });
+    const canonicalStudentId = await resolveCanonicalStudentId(admin, { studentId: existing.id, email: existing.email });
+    const { enrolledCourseIds } = await verifyStudentCourseAccess(admin, canonicalStudentId, validCourseIds);
+    if (enrolledCourseIds.length === 0) {
+      return { ok: false, error: "Course access could not be saved for this student. Open their profile and enroll them again.", studentId: existing.id };
+    }
+    return { ok: true, studentId: existing.id, canonicalStudentId, isNew: false, newlyEnrolled, enrolledCourseIds, displayName: existing.full_name ?? email };
+  }
+
+  const password = params.password || generateStrongPassword();
+  const { data: created, error } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { full_name: fullName },
+  });
+  if (error) {
+    if (error.message.toLowerCase().includes("already")) {
+      const authExisting = await findProfileByEmail(admin, email);
+      if (authExisting && validCourseIds.length > 0) {
+        const { newlyEnrolled } = await grantCourseAccessToStudent(admin, {
+          studentId: authExisting.id,
+          courseIds: validCourseIds,
+          enrolledBy: params.enrolledBy,
+          fullName: authExisting.full_name ?? fullName,
+          email: authExisting.email,
+        });
+        const canonicalStudentId = await resolveCanonicalStudentId(admin, { studentId: authExisting.id, email: authExisting.email });
+        const { enrolledCourseIds } = await verifyStudentCourseAccess(admin, canonicalStudentId, validCourseIds);
+        return { ok: true, studentId: authExisting.id, canonicalStudentId, isNew: false, newlyEnrolled, enrolledCourseIds, displayName: authExisting.full_name ?? email };
+      }
+      return { ok: false, error: "This email is already registered. Select one or more courses below to grant access." };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  await admin.from("profiles").update({ full_name: fullName }).eq("id", created.user.id);
+  await waitForStudentProfile(admin, created.user.id);
+  await runAutomations("account_created", { studentId: created.user.id });
+
+  let newlyEnrolled: string[] = [];
+  let enrolledCourseIds: string[] = [];
+  if (validCourseIds.length > 0) {
+    ({ newlyEnrolled } = await grantCourseAccessToStudent(admin, {
+      studentId: created.user.id,
+      courseIds: validCourseIds,
+      enrolledBy: params.enrolledBy,
+      fullName,
+      email,
+      sendEnrollmentEmail: false,
+    }));
+    ({ enrolledCourseIds } = await verifyStudentCourseAccess(admin, created.user.id, validCourseIds));
+    if (enrolledCourseIds.length === 0) {
+      return { ok: false, error: "Account was created but course access could not be saved. Open the student profile and enroll them again.", studentId: created.user.id };
+    }
+  }
+
+  const emailResult = await sendStudentWelcomeEmail({
+    studentId: created.user.id,
+    fullName,
+    email,
+    password,
+    courseNames: params.courseNames,
+    siteUrl: params.siteUrl,
+    brandColor: params.brandColor,
+  });
+  return { ok: true, studentId: created.user.id, canonicalStudentId: created.user.id, isNew: true, newlyEnrolled, enrolledCourseIds, displayName: fullName, emailResult };
+}
+
 export async function sendStudentWelcomeEmail(params: {
   studentId: string;
   fullName: string;

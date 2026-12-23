@@ -1,11 +1,12 @@
 import "server-only";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { enrollStudent } from "@/lib/enrollment-engine";
-import { findProfileByEmail, generateStrongPassword } from "@/lib/admin-student-onboarding";
+import { createStudentAccountAndEnroll } from "@/lib/admin-student-onboarding";
+import { getPlatformSettingsAdmin } from "@/lib/platform-settings";
+import { siteUrl } from "@/lib/org";
+import { sendCourseEnrollmentEmail } from "@/lib/system-email-triggers";
 import { sendEmail } from "@/lib/email";
 import { esc } from "@/lib/email/format-letter";
-import { normalizePublicOrigin } from "@/lib/public-site-origin";
 
 export function isPrivateEnrollSecret(given: string): boolean {
   const secret = process.env.ADMIN_ENROLL_TOKEN ?? "";
@@ -42,7 +43,10 @@ export async function isIpBlocked(ip: string): Promise<boolean> {
 
 export async function listPaidCourses() {
   const admin = createAdminClient() as any;
-  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd").eq("is_published", true).order("title");
+  // Canonical published flag is visibility (admin/courses, payments, sitemap).
+  // The legacy is_published column is not kept in sync for every course
+  // (e.g. AI Ad Agency Program), so filtering on it hid published paid courses.
+  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd,visibility").eq("visibility", "published").order("title");
   if (error) throw new Error(error.message);
   return (data ?? []).filter((c: any) => Number(c.price_ngn) > 0 || Number(c.price_usd) > 0);
 }
@@ -53,71 +57,47 @@ export async function recentGrants() {
   return data ?? [];
 }
 
-function firstName(name?: string | null) { return name?.trim().split(/\s+/)[0] || "there"; }
-
-export function buildAccessEmail(opts: { name?: string | null; email: string; titles: string[]; isNew: boolean; actionUrl: string }) {
-  const subject = `Your access to ${opts.titles.join(", ")} is ready`;
-  const preview = "Everything is set. Here's how to start.";
-  const listText = opts.titles.join("\n");
-  const paras = opts.isNew
-    ? [`Hi ${firstName(opts.name)},`, "Your access is ready. You can now start:", listText, "First, set your password so you can sign in. Tap the button below. The link works for 7 days.", "[button]", `After that, sign in any time at digitalskillx.com with this email address: ${opts.email}`, "If anything doesn't open, reply to this email and I'll help you.", "Bamidele"]
-    : [`Hi ${firstName(opts.name)},`, "Your access is ready. You can now start:", listText, `Sign in with this email address: ${opts.email}`, "[button]", 'Forgot your password? Tap "Forgot password" on the sign-in page.', "If anything doesn't open, reply to this email and I'll help you.", "Bamidele"];
-  const label = opts.isNew ? "SET MY PASSWORD AND START" : "GO TO MY COURSES";
-  const RED = "#C00000";
-  const btn = `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr><td bgcolor="${RED}" style="background-color:${RED};background-image:linear-gradient(${RED},${RED});border-radius:6px"><a href="${esc(opts.actionUrl)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none"><span style="color:#ffffff">${label}</span></a></td></tr></table>`;
-  const P = 'style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.6;color:#1A1A1A"';
-  const blocks = paras.map((p) => {
-    if (p === "[button]") return btn;
-    if (p === listText) return opts.titles.map((t) => `<p ${P}><strong>${esc(t)}</strong></p>`).join("");
-    return `<p ${P}>${esc(p)}</p>`;
-  }).join("\n");
-  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${esc(subject)}</title></head><body style="margin:0;background:#ffffff"><div style="display:none;max-height:0;overflow:hidden">${esc(preview)}</div><div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff">${blocks}</div></body></html>`;
-  const text = paras.map((p) => (p === "[button]" ? opts.actionUrl : p)).join("\n\n");
-  return { subject, html, text };
-}
-
-async function sendAccessEmail(admin: any, opts: { studentId: string; name?: string | null; email: string; titles: string[]; isNew: boolean }) {
-  const origin = normalizePublicOrigin(process.env.NEXT_PUBLIC_SITE_URL) || "https://digitalskillx.com";
-  let actionUrl = `${origin}/dashboard`;
-  if (opts.isNew) {
-    const token = randomBytes(32).toString("hex");
-    const hash = createHash("sha256").update(token).digest("hex");
-    await admin.from("private_enroll_password_tokens").insert({ token_hash: hash, student_id: opts.studentId, email: opts.email, expires_at: new Date(Date.now() + 7 * 86400_000).toISOString() });
-    actionUrl = `${origin}/set-password/${token}`;
-  }
-  const tpl = buildAccessEmail({ ...opts, actionUrl });
-  const result: any = await sendEmail({ to: opts.email, subject: tpl.subject, html: tpl.html, text: tpl.text, from: "Bamidele Oyelami <courses@digitalskillx.com>", replyTo: "Bamzonline01@gmail.com" });
-  if (result?.skipped || result?.error) throw new Error("Access email could not be sent.");
-  return result;
-}
-
 export async function grantAccess(input: { email: string; name?: string; courseIds: string[]; ip: string; userAgent: string }) {
   const admin = createAdminClient() as any;
   const email = input.email.trim().toLowerCase();
+  const fullName = (input.name ?? "").trim();
+  if (!fullName) throw new Error("Student name is required.");
   const hourAgo = new Date(Date.now() - 3600_000).toISOString();
   const { count } = await admin.from("private_enroll_log").select("id", { count: "exact", head: true }).eq("action", "grant").gte("created_at", hourAgo);
   if ((count ?? 0) >= 60) throw new Error("Rate limit reached: 60 grants an hour. Try again later.");
+  // Live from the database on every grant: every published paid course.
   const courses = await listPaidCourses();
   const chosen = courses.filter((c: any) => input.courseIds.includes(c.id));
   if (!chosen.length) throw new Error("Choose at least one course.");
-  let profile = await findProfileByEmail(admin, email);
-  const isNew = !profile;
-  let studentId = profile?.id as string | undefined;
-  if (!studentId) {
-    const created = await admin.auth.admin.createUser({ email, password: generateStrongPassword(), email_confirm: true, user_metadata: { full_name: input.name || email.split("@")[0] } });
-    if (created.error || !created.data?.user) throw new Error(created.error?.message ?? "Could not create account.");
-    studentId = created.data.user.id;
-    await admin.from("profiles").upsert({ id: studentId, email, full_name: input.name || email.split("@")[0], role: "student", is_suspended: false }, { onConflict: "id" });
-  }
-  const result = await enrollStudent(admin, { studentId: studentId!, email, fullName: profile?.full_name || input.name || email, courseIds: chosen.map((c: any) => c.id), source: "Manual: private link" as any, options: { emailMode: "none" } });
+  // Enrolments are recorded exactly as the admin backend records them,
+  // under the admin account.
+  const { data: adminProfile } = await admin.from("profiles").select("id").eq("role", "admin").order("created_at").limit(1).maybeSingle();
+  if (!adminProfile?.id) throw new Error("Admin account not found.");
+  const settings = await getPlatformSettingsAdmin();
+  // Same function the admin backend add-student flow uses: identical
+  // account, password assignment, welcome/credentials email, course access.
+  const result = await createStudentAccountAndEnroll(admin, {
+    fullName,
+    email,
+    courseIds: chosen.map((c: any) => c.id),
+    enrolledBy: adminProfile.id,
+    courseNames: chosen.map((c: any) => c.title),
+    siteUrl: siteUrl(),
+    brandColor: settings.primary_color,
+  });
+  if (!result.ok) throw new Error(result.error);
   // Recovery stop: close open recovery groups for this email.
   try { await admin.from("payment_recovery_groups").update({ is_open: false, recovery_status: "cancelled", next_message_at: null }).ilike("customer_email", email).eq("is_open", true); } catch { /* best effort */ }
   const titles = chosen.map((c: any) => c.title);
   const newlyTitles = chosen.filter((c: any) => result.newlyEnrolled.includes(c.id)).map((c: any) => c.title);
-  const alreadyTitles = chosen.filter((c: any) => result.alreadyEnrolled.includes(c.id)).map((c: any) => c.title);
-  await sendAccessEmail(admin, { studentId: result.studentId, name: profile?.full_name || input.name, email, titles, isNew });
-  const { data: log } = await admin.from("private_enroll_log").insert({ action: "grant", email, student_id: result.studentId, course_ids: chosen.map((c: any) => c.id), course_titles: titles, newly_enrolled: result.newlyEnrolled, already_enrolled: result.alreadyEnrolled, is_new_account: isNew, ip: input.ip, user_agent: input.userAgent }).select("*").single();
-  return { email, titles, newlyTitles, alreadyTitles, isNew, log };
+  const alreadyTitles = chosen.filter((c: any) => !result.newlyEnrolled.includes(c.id)).map((c: any) => c.title);
+  // Repeat of courses they already have: no email, no duplicate Recent entry.
+  if (!newlyTitles.length) {
+    return { email, titles, newlyTitles, alreadyTitles, isNew: result.isNew, log: null, emailSent: false };
+  }
+  const emailSent = result.isNew ? Boolean(result.emailResult?.sent) : true;
+  const { data: log } = await admin.from("private_enroll_log").insert({ action: "grant", email, student_id: result.canonicalStudentId, course_ids: chosen.map((c: any) => c.id), course_titles: titles, newly_enrolled: result.newlyEnrolled, already_enrolled: chosen.filter((c: any) => !result.newlyEnrolled.includes(c.id)).map((c: any) => c.id), is_new_account: result.isNew, ip: input.ip, user_agent: input.userAgent }).select("*").single();
+  return { email, titles, newlyTitles, alreadyTitles, isNew: result.isNew, log, emailSent };
 }
 
 export async function undoGrant(logId: string, ip: string, userAgent: string) {
@@ -136,7 +116,9 @@ export async function resendGrant(logId: string, ip: string, userAgent: string) 
   const { data: log } = await admin.from("private_enroll_log").select("*").eq("id", logId).eq("action", "grant").maybeSingle();
   if (!log) throw new Error("Grant not found.");
   const { data: profile } = await admin.from("profiles").select("full_name").eq("id", log.student_id).maybeSingle();
-  await sendAccessEmail(admin, { studentId: log.student_id, name: profile?.full_name, email: log.email, titles: log.course_titles ?? [], isNew: Boolean(log.is_new_account) });
+  for (const courseId of log.course_ids ?? []) {
+    await sendCourseEnrollmentEmail({ studentId: log.student_id, courseId, fullName: profile?.full_name ?? "there", email: log.email });
+  }
   await admin.from("private_enroll_log").insert({ action: "resend", email: log.email, student_id: log.student_id, course_ids: log.course_ids, course_titles: log.course_titles, ip, user_agent: userAgent });
   return log;
 }
