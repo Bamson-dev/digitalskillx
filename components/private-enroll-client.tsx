@@ -34,13 +34,13 @@ export function PrivateEnrollClient({ token, courses, recent: initialRecent }: {
     <h1 className="text-3xl font-bold">Give course access</h1>
     <label className="mt-6 block text-lg font-semibold">Student email<input className="mt-2 w-full rounded-lg border p-4 text-lg" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
     {suggestion && <button className="mt-2 text-lg font-semibold text-red-700 underline" onClick={() => setEmail(suggestion)}>Did you mean {suggestion}? Tap to fix.</button>}
-    <label className="mt-5 block text-lg font-semibold">Student name<input className="mt-2 w-full rounded-lg border p-4 text-lg" value={name} onChange={(e) => setName(e.target.value)} /></label>
+    <label className="mt-5 block text-lg font-semibold">Student name<input className="mt-2 w-full rounded-lg border p-4 text-lg" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" /></label>
     <fieldset className="mt-6"><legend className="text-lg font-semibold">Choose course(s)</legend>
       {courses.map((c) => (<label key={c.id} className="mt-3 flex items-center gap-3 rounded-lg border p-4 text-lg">
         <input className="h-6 w-6" type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, c.id] : selected.filter((x) => x !== c.id))} />{c.title}</label>))}
     </fieldset>
     {error && <p className="mt-4 text-lg font-semibold text-red-700" role="alert">{error}</p>}
-    <button disabled={busy || !email || !selected.length} className="mt-6 w-full rounded-lg bg-red-700 px-6 py-4 text-lg font-bold text-white disabled:opacity-50" onClick={submit}>{busy ? "Giving access…" : "Give access and send email"}</button>
+    <button disabled={busy || !email || !name.trim() || !selected.length} className="mt-6 w-full rounded-lg bg-red-700 px-6 py-4 text-lg font-bold text-white disabled:opacity-50" onClick={submit}>{busy ? "Giving access…" : "Give access and send email"}</button>
     <Recent recent={recent} now={now} call={call} error="" setError={setError} notice={notice} setNotice={setNotice} setRecent={setRecent} onUndo={clearResult} />
   </main>);
 }

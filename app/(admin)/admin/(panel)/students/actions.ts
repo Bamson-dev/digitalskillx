@@ -13,16 +13,13 @@ import { issueCertificate } from "@/lib/certificates";
 import { getPlatformSettingsAdmin } from "@/lib/platform-settings";
 import { deleteStudentAccount } from "@/lib/student-data";
 import {
-  ensureImportedStudentProfile,
+  createStudentAccountAndEnroll,
   findProfileByEmail,
   generateStrongPassword,
   grantCourseAccessToStudent,
   isValidStudentEmail,
   resolveCanonicalStudentId,
-  resolveStudentIdByEmail,
-  sendStudentWelcomeEmail,
   verifyStudentCourseAccess,
-  waitForStudentProfile,
   type CourseLookup,
 } from "@/lib/admin-student-onboarding";
 import { siteUrl } from "@/lib/org";
@@ -94,155 +91,44 @@ export async function createStudent(
     const admin = await getAdminSupabase();
     const enrollableCourses = await loadEnrollableCourses(admin);
     const validCourseIds = courseIds.filter((id) => enrollableCourses.some((c) => c.id === id));
-
-    const existing = await findProfileByEmail(admin, email);
-    if (existing) {
-      if (existing.is_suspended) {
-        return { error: "This student account is suspended. Unsuspend them before enrolling." };
-      }
-      if (validCourseIds.length === 0) {
-        return {
-          error:
-            "This email is already registered. Select one or more courses below to grant access.",
-        };
-      }
-
-      const { newlyEnrolled } = await grantCourseAccessToStudent(admin, {
-        studentId: existing.id,
-        courseIds: validCourseIds,
-        enrolledBy: adminUser.id,
-        fullName: existing.full_name ?? fullName,
-        email: existing.email,
-      });
-
-      const canonicalStudentId = await resolveCanonicalStudentId(admin, {
-        studentId: existing.id,
-        email: existing.email,
-      });
-      const { enrolledCourseIds } = await verifyStudentCourseAccess(
-        admin,
-        canonicalStudentId,
-        validCourseIds,
-      );
-      if (enrolledCourseIds.length === 0) {
-        return {
-          error:
-            "Course access could not be saved for this student. Open their profile and enroll them again.",
-        };
-      }
-
-      await logAudit({
-        action: "student_enrolled",
-        targetType: "profile",
-        targetId: existing.id,
-        metadata: { courseIds: newlyEnrolled, existingStudent: true },
-      });
-      revalidatePath("/admin/students");
-      revalidatePath(`/admin/students/${existing.id}`);
-      revalidatePath("/admin/analytics");
-
-      const displayName = existing.full_name ?? email;
-      if (newlyEnrolled.length === 0) {
-        return {
-          message: `${displayName} is already enrolled in the selected course(s).`,
-        };
-      }
-      return {
-        message: `Granted ${displayName} access to ${newlyEnrolled.length} course(s). Enrollment email sent.`,
-      };
-    }
-
-    const password = passwordInput || generateStrongPassword();
-
-    const { data: created, error } = await admin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: fullName },
-    });
-    if (error) {
-      if (error.message.toLowerCase().includes("already")) {
-        const authExisting = await findProfileByEmail(admin, email);
-        if (authExisting && validCourseIds.length > 0) {
-          const { newlyEnrolled } = await grantCourseAccessToStudent(admin, {
-            studentId: authExisting.id,
-            courseIds: validCourseIds,
-            enrolledBy: adminUser.id,
-            fullName: authExisting.full_name ?? fullName,
-            email: authExisting.email,
-          });
-          revalidatePath("/admin/students");
-          revalidatePath(`/admin/students/${authExisting.id}`);
-          const displayName = authExisting.full_name ?? email;
-          if (newlyEnrolled.length === 0) {
-            return { message: `${displayName} is already enrolled in the selected course(s).` };
-          }
-          return {
-            message: `Granted ${displayName} access to ${newlyEnrolled.length} course(s). Enrollment email sent.`,
-          };
-        }
-        return {
-          error:
-            "This email is already registered. Select one or more courses below to grant access.",
-        };
-      }
-      return { error: error.message };
-    }
-
-    await admin.from("profiles").update({ full_name: fullName }).eq("id", created.user.id);
-    await waitForStudentProfile(admin, created.user.id);
-    await runAutomations("account_created", { studentId: created.user.id });
-
-    let enrolledCount = 0;
-    if (validCourseIds.length > 0) {
-      const { newlyEnrolled } = await grantCourseAccessToStudent(admin, {
-        studentId: created.user.id,
-        courseIds: validCourseIds,
-        enrolledBy: adminUser.id,
-        fullName,
-        email,
-        sendEnrollmentEmail: false,
-      });
-      enrolledCount = newlyEnrolled.length;
-
-      const { enrolledCourseIds } = await verifyStudentCourseAccess(
-        admin,
-        created.user.id,
-        validCourseIds,
-      );
-      if (enrolledCourseIds.length === 0) {
-        return {
-          error:
-            "Account was created but course access could not be saved. Open the student profile and enroll them again.",
-        };
-      }
-      enrolledCount = enrolledCourseIds.length;
-    }
-
     const settings = await getPlatformSettingsAdmin();
-    const emailResult = await sendStudentWelcomeEmail({
-      studentId: created.user.id,
+
+    const result = await createStudentAccountAndEnroll(admin, {
       fullName,
       email,
-      password,
+      password: passwordInput || undefined,
+      courseIds: validCourseIds,
+      enrolledBy: adminUser.id,
       courseNames: courseNamesForIds(enrollableCourses, validCourseIds),
       siteUrl: siteUrl(),
       brandColor: settings.primary_color,
     });
+    if (!result.ok) return { error: result.error };
 
     await logAudit({
-      action: "student_created",
+      action: result.isNew ? "student_created" : "student_enrolled",
       targetType: "profile",
-      targetId: created.user.id,
-      metadata: { courseIds: validCourseIds },
+      targetId: result.studentId,
+      metadata: result.isNew
+        ? { courseIds: validCourseIds }
+        : { courseIds: result.newlyEnrolled, existingStudent: true },
     });
     revalidatePath("/admin/students");
-    revalidatePath(`/admin/students/${created.user.id}`);
+    revalidatePath(`/admin/students/${result.studentId}`);
     revalidatePath("/admin/analytics");
 
-    const courseNote =
-      enrolledCount > 0 ? ` Enrolled in ${enrolledCount} course(s).` : "";
-    if (!emailResult.sent) {
+    if (!result.isNew) {
+      if (result.newlyEnrolled.length === 0) {
+        return { message: `${result.displayName} is already enrolled in the selected course(s).` };
+      }
+      return {
+        message: `Granted ${result.displayName} access to ${result.newlyEnrolled.length} course(s). Enrollment email sent.`,
+      };
+    }
+    const enrolledCount = result.enrolledCourseIds.length;
+    const courseNote = enrolledCount > 0 ? ` Enrolled in ${enrolledCount} course(s).` : "";
+    const emailResult = result.emailResult;
+    if (emailResult && !emailResult.sent) {
       const reason =
         "error" in emailResult
           ? emailResult.error
