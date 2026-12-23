@@ -42,7 +42,10 @@ export async function isIpBlocked(ip: string): Promise<boolean> {
 
 export async function listPaidCourses() {
   const admin = createAdminClient() as any;
-  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd").eq("is_published", true).order("title");
+  // Canonical published flag is visibility (admin/courses, payments, sitemap).
+  // The legacy is_published column is not kept in sync for every course
+  // (e.g. AI Ad Agency Program), so filtering on it hid published paid courses.
+  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd,visibility").eq("visibility", "published").order("title");
   if (error) throw new Error(error.message);
   return (data ?? []).filter((c: any) => Number(c.price_ngn) > 0 || Number(c.price_usd) > 0);
 }
@@ -115,9 +118,14 @@ export async function grantAccess(input: { email: string; name?: string; courseI
   const titles = chosen.map((c: any) => c.title);
   const newlyTitles = chosen.filter((c: any) => result.newlyEnrolled.includes(c.id)).map((c: any) => c.title);
   const alreadyTitles = chosen.filter((c: any) => result.alreadyEnrolled.includes(c.id)).map((c: any) => c.title);
+  // Repeat of courses they already have: no access email, no duplicate
+  // Recent grant entry — just report "Already had access".
+  if (!newlyTitles.length) {
+    return { email, titles, newlyTitles, alreadyTitles, isNew, log: null, emailSent: false };
+  }
   await sendAccessEmail(admin, { studentId: result.studentId, name: profile?.full_name || input.name, email, titles, isNew });
   const { data: log } = await admin.from("private_enroll_log").insert({ action: "grant", email, student_id: result.studentId, course_ids: chosen.map((c: any) => c.id), course_titles: titles, newly_enrolled: result.newlyEnrolled, already_enrolled: result.alreadyEnrolled, is_new_account: isNew, ip: input.ip, user_agent: input.userAgent }).select("*").single();
-  return { email, titles, newlyTitles, alreadyTitles, isNew, log };
+  return { email, titles, newlyTitles, alreadyTitles, isNew, log, emailSent: true };
 }
 
 export async function undoGrant(logId: string, ip: string, userAgent: string) {
