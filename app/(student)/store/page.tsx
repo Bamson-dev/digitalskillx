@@ -7,6 +7,7 @@ import { productKey, quotePrice } from "@/lib/funnel/core";
 import { loadStore, recordFunnelEvent } from "@/lib/funnel/server";
 import { formatNgn, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
+import { fallbackSummary, productPagePath } from "@/lib/product-pages";
 
 export const metadata: Metadata = { title: "Student Store" };
 export const dynamic = "force-dynamic";
@@ -89,23 +90,38 @@ export default async function StudentStorePage() {
                 key={productKey(product)}
                 className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white"
               >
-                <div className="relative h-36 w-full overflow-hidden">
+                <Link
+                  href={productPagePath(product, "store")}
+                  className="relative block h-36 w-full overflow-hidden"
+                  aria-label={`See details for ${product.title}`}
+                >
                   <CourseMediaImage
                     src={product.imageUrl}
                     alt={product.title}
                     title={product.title}
+                    subtitle={fallbackSummary(product)}
                     aspect="none"
                     sizes="(max-width: 640px) 100vw, 400px"
                     className="absolute inset-0 h-full w-full"
                   />
-                </div>
+                </Link>
                 <div className="flex flex-1 flex-col gap-2 p-4">
                   <h2 className="font-display text-base font-bold text-neutral-900">
-                    {product.title}
+                    <Link href={productPagePath(product, "store")} className="hover:underline">
+                      {product.title}
+                    </Link>
                   </h2>
-                  <p className="line-clamp-3 text-sm text-neutral-600">
-                    {product.shortDescription || product.description}
-                  </p>
+                  {fallbackSummary(product) ? (
+                    <p className="line-clamp-3 text-sm text-neutral-700">
+                      {fallbackSummary(product)}
+                    </p>
+                  ) : null}
+                  <Link
+                    href={productPagePath(product, "store")}
+                    className="text-sm font-semibold text-[#C00000] underline"
+                  >
+                    See what is inside
+                  </Link>
                   {quote.isLaunchPrice && quote.launchEndsAt && !owned ? (
                     <p className="text-sm font-semibold text-[#C00000]">
                       <LaunchCountdown endsAt={quote.launchEndsAt} />

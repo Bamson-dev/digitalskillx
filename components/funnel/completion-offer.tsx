@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
-import { productKey } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -11,6 +10,7 @@ import {
   resolveOffer,
 } from "@/lib/funnel/server";
 import { formatNgn } from "@/components/funnel/funnel-client";
+import { fallbackSummary, productPagePath } from "@/lib/product-pages";
 
 /**
  * Completion offer on the certificate page. A finished ads course leads
@@ -60,9 +60,9 @@ export async function CompletionOffer({
         <h2 className="font-display text-lg font-bold text-neutral-900">
           Your next step: {offer.product.title}
         </h2>
-        {offer.product.shortDescription || offer.product.description ? (
+        {fallbackSummary(offer.product) ? (
           <p className="mt-1 text-sm leading-6 text-neutral-700">
-            {(offer.product.shortDescription || offer.product.description).slice(0, 400)}
+            {fallbackSummary(offer.product)}
           </p>
         ) : null}
         {inside.length ? (
@@ -82,10 +82,10 @@ export async function CompletionOffer({
           .
         </p>
         <Link
-          href={`/funnel/checkout?product=${productKey(offer.product)}&surface=completion`}
+          href={productPagePath(offer.product, "completion")}
           className="mt-4 inline-flex h-11 items-center justify-center rounded-lg bg-[#C00000] px-5 text-sm font-bold text-white hover:bg-[#a30000]"
         >
-          Get it at student price
+          See details and get it at student price
         </Link>
       </section>
     );

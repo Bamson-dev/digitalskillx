@@ -14,6 +14,7 @@ import {
   resolveOffer,
 } from "@/lib/funnel/server";
 import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { fallbackSummary, productPagePath } from "@/lib/product-pages";
 
 export const metadata: Metadata = { title: "Checkout" };
 export const dynamic = "force-dynamic";
@@ -180,11 +181,17 @@ export default async function FunnelCheckoutPage({
   return (
     <Shell>
       <h1 className="font-display text-2xl font-bold text-neutral-900">{product.title}</h1>
-      {product.shortDescription || product.description ? (
+      {fallbackSummary(product) ? (
         <p className="mt-2 text-sm leading-6 text-neutral-700">
-          {(product.shortDescription || product.description).slice(0, 600)}
+          {fallbackSummary(product)}
         </p>
       ) : null}
+      <Link
+        href={productPagePath(product, surface)}
+        className="mt-2 inline-block text-sm font-semibold text-[#C00000] underline"
+      >
+        See the full details first
+      </Link>
       {inside.length ? (
         <div className="mt-4 rounded-xl bg-neutral-50 p-4">
           <p className="text-sm font-bold text-neutral-900">What is inside</p>

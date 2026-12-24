@@ -6,6 +6,7 @@ import { useCurrency } from "@/components/providers/currency-provider";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
 import { isCatalogCourseFree } from "@/lib/currency";
 import { cn } from "@/lib/utils";
+import { fallbackSummary } from "@/lib/product-pages";
 
 export type MarketplaceCourse = {
   id: string;
@@ -32,7 +33,11 @@ export function CourseCard({
   variant?: "grid" | "compact";
 }) {
   const { formatCoursePrice } = useCurrency();
-  const blurb = course.short_description ?? course.description;
+  const blurb = fallbackSummary({
+    shortDescription: course.short_description,
+    description: course.description,
+    categoryName: course.category_name,
+  });
   const category = course.category_name?.trim() || null;
   const instructor = course.instructor_name?.trim() || null;
   const isFree = !course.is_coming_soon && isCatalogCourseFree(course);
@@ -52,6 +57,7 @@ export function CourseCard({
             src={course.thumbnail_url}
             alt={course.title}
             title={course.title}
+            subtitle={course.short_description ?? course.category_name}
             aspect="none"
             sizes="128px"
             placeholderSize="compact"
@@ -88,6 +94,7 @@ export function CourseCard({
           src={course.thumbnail_url}
           alt={course.title}
           title={course.title}
+          subtitle={blurb}
           aspect="video"
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
           frameClassName="rounded-t-xl"
@@ -118,7 +125,7 @@ export function CourseCard({
           {course.title}
         </h3>
         {blurb ? (
-          <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-neutral-500">{blurb}</p>
+          <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-neutral-700">{blurb}</p>
         ) : (
           <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-transparent" aria-hidden>
             &nbsp;
@@ -153,6 +160,11 @@ export function CourseCardHorizontal({
 }) {
   const { formatCoursePrice } = useCurrency();
   const isFree = isCatalogCourseFree(course);
+  const blurb = fallbackSummary({
+    shortDescription: course.short_description,
+    description: course.description,
+    categoryName: course.category_name,
+  });
 
   return (
     <Link
@@ -164,6 +176,7 @@ export function CourseCardHorizontal({
           src={course.thumbnail_url}
           alt={course.title}
           title={course.title}
+          subtitle={blurb}
           aspect="video"
           sizes="208px"
           frameClassName="rounded-t-xl sm:rounded-l-xl sm:rounded-tr-none"
@@ -176,10 +189,8 @@ export function CourseCardHorizontal({
       </div>
       <div className="flex flex-1 flex-col justify-center p-4 sm:p-5">
         <h3 className="line-clamp-2 font-display text-xl font-bold text-neutral-950">{course.title}</h3>
-        {(course.short_description ?? course.description) ? (
-          <p className="mt-2 line-clamp-2 text-sm text-neutral-500">
-            {course.short_description ?? course.description}
-          </p>
+        {blurb ? (
+          <p className="mt-2 line-clamp-2 text-sm text-neutral-700">{blurb}</p>
         ) : null}
         <p className="mt-4 font-display text-lg font-bold tabular-nums text-brand">
           {isFree ? "Free" : formatCoursePrice(course)}

@@ -27,7 +27,13 @@ export type LandingCourse = CatalogCourse & {
     id: string;
     title: string;
     position: number;
-    lessons: { id: string; title: string; position: number; lesson_type: string }[];
+    lessons: {
+      id: string;
+      title: string;
+      position: number;
+      lesson_type: string;
+      duration_seconds?: number | null;
+    }[];
   }[];
 };
 

@@ -11,6 +11,7 @@ import {
   chargeAuthorization,
 } from "@/lib/paystack";
 import { CHECKOUT_REF_COOKIE, checkoutRefCookieOptions, hashCheckoutBinding } from "@/lib/checkout-binding";
+import { isGenericImportModuleTitle, isUnusableLessonTitle } from "@/lib/lesson-display";
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
 import {
   autoMapForProduct,
@@ -79,24 +80,28 @@ export async function setOneClickEnabled(admin: DbClient, enabled: boolean) {
  * active paid digital products. Free products are never funnel offers.
  * Contents come from real module and lesson titles.
  */
-export async function loadFunnelCatalog(admin: DbClient): Promise<FunnelProduct[]> {
+export async function loadFunnelCatalog(
+  admin: DbClient,
+  opts: { includeZeroPrice?: boolean } = {},
+): Promise<FunnelProduct[]> {
+  // includeZeroPrice is for the admin listings audit only. Offers,
+  // store and checkout always use the paid-only catalog.
+  const courseQuery = admin
+    .from("courses")
+    .select(
+      "id, title, description, short_description, thumbnail_url, price_ngn, price_usd, created_at, tags, learning_outcomes, category:course_categories(name), modules(id, title, position, lessons(id, title, position, duration_seconds))",
+    )
+    .eq("visibility", "published");
+  const digitalQuery = admin
+    .from("digital_products")
+    .select("id, title, description, price_ngn, price_usd, created_at, is_active")
+    .eq("is_active", true);
   const [{ data: courses, error: courseError }, { data: digitals }, { data: launches }] =
     await Promise.all([
-      admin
-        .from("courses")
-        .select(
-          "id, title, description, short_description, thumbnail_url, price_ngn, created_at, tags, learning_outcomes, category:course_categories(name), modules(id, title, position, lessons(id, title, position))",
-        )
-        .eq("visibility", "published")
-        .gt("price_ngn", 0)
+      (opts.includeZeroPrice ? courseQuery : courseQuery.gt("price_ngn", 0))
         .order("created_at", { ascending: false })
         .limit(200),
-      admin
-        .from("digital_products")
-        .select("id, title, description, price_ngn, created_at, is_active")
-        .eq("is_active", true)
-        .gt("price_ngn", 0)
-        .limit(200),
+      (opts.includeZeroPrice ? digitalQuery : digitalQuery.gt("price_ngn", 0)).limit(200),
       admin.from("funnel_product_launches").select("product_type, product_id, launched_at"),
     ]);
   if (courseError) throw new Error(courseError.message);
@@ -113,12 +118,24 @@ export async function loadFunnelCatalog(admin: DbClient): Promise<FunnelProduct[
       (a, b) => (a.position ?? 0) - (b.position ?? 0),
     );
     const contents: string[] = [];
+    let lessonCount = 0;
+    let genericLessonTitles = 0;
+    let lessonsMissingLength = 0;
     for (const m of modules) {
-      if (m.title) contents.push(String(m.title));
+      if (m.title && !isGenericImportModuleTitle(String(m.title))) {
+        contents.push(String(m.title));
+      }
       const lessons = [...((m.lessons as Array<Record<string, any>>) ?? [])].sort(
         (a, b) => (a.position ?? 0) - (b.position ?? 0),
       );
-      for (const l of lessons.slice(0, 3)) if (l.title) contents.push(String(l.title));
+      lessonCount += lessons.length;
+      for (const l of lessons) {
+        if (isUnusableLessonTitle(l.title ? String(l.title) : null)) genericLessonTitles += 1;
+        if (!Number(l.duration_seconds)) lessonsMissingLength += 1;
+      }
+      for (const l of lessons.slice(0, 3)) {
+        if (l.title && !isUnusableLessonTitle(String(l.title))) contents.push(String(l.title));
+      }
     }
     products.push({
       type: "course",
@@ -136,6 +153,11 @@ export async function loadFunnelCatalog(admin: DbClient): Promise<FunnelProduct[
         : [],
       contents: contents.slice(0, 14),
       launchedAt: launchMap.get(`course:${c.id}`) ?? null,
+      lessonCount,
+      moduleCount: modules.length,
+      genericLessonTitles,
+      lessonsMissingLength,
+      priceUsd: Number(c.price_usd) || 0,
     });
   }
   for (const d of (digitals ?? []) as Array<Record<string, any>>) {
@@ -153,6 +175,7 @@ export async function loadFunnelCatalog(admin: DbClient): Promise<FunnelProduct[
       learningOutcomes: [],
       contents: [],
       launchedAt: launchMap.get(`digital_product:${d.id}`) ?? null,
+      priceUsd: Number(d.price_usd) || 0,
     });
   }
   return products;
@@ -997,8 +1020,10 @@ export async function runFunnelEmails(
       now,
     });
     const checkoutUrl = `${siteUrl()}/funnel/checkout?product=${target.type}:${target.id}&surface=email`;
+    const { productPagePath } = await import("@/lib/product-pages");
+    const detailsUrl = `${siteUrl()}${productPagePath(target, "email")}`;
     const stopUrl = `${siteUrl()}/funnel/stop-sales?email=${encodeURIComponent(email)}`;
-    const footerHtml = `<p style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#777777">You are getting this because you are a DigitalSkillX student. <a href="${stopUrl}" style="color:#777777;text-decoration:underline">Stop sales emails</a>. This stops promotions only. Your course access and account emails continue.</p>`;
+    const footerHtml = `<p style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#595959">See the full details first: <a href="${detailsUrl}" style="color:#C00000;text-decoration:underline">what is inside, who it is for and the price</a>.</p><p style="margin:12px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#595959">You are getting this because you are a DigitalSkillX student. <a href="${stopUrl}" style="color:#595959;text-decoration:underline">Stop sales emails</a>. This stops promotions only. Your course access and account emails continue.</p>`;
     const letter = formatLetter({
       greeting: `Hello ${firstName},`,
       paragraphs: copy.paragraphs,
@@ -1013,7 +1038,7 @@ export async function runFunnelEmails(
       to: email,
       subject: copy.subject,
       html: letter.html,
-      text: `${letter.text}\n\nStop sales emails: ${stopUrl}`,
+      text: `${letter.text}\n\nSee the full details: ${detailsUrl}\nStop sales emails: ${stopUrl}`,
       from: "Bamidele Oyelami <courses@digitalskillx.com>",
       replyTo: "Bamzonline01@gmail.com",
       idempotencyKey: `funnel:${candidate.dedupeKey}`,
