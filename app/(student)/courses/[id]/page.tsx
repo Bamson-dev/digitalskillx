@@ -14,6 +14,7 @@ import { CourseResources } from "@/components/student/course-resources";
 import { CourseCurriculumList } from "@/components/student/course-curriculum-list";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
 import { isLessonComingSoon } from "@/lib/lesson-coming-soon";
+import { computeLockedLessonIds } from "@/lib/lesson-locking";
 import { isMissingColumnError } from "@/lib/schema-guard";
 import { courseOverviewBlurb } from "@/lib/course-copy-format";
 import type { Lesson, Module } from "@/types/database";
@@ -149,7 +150,7 @@ export default async function CourseDetailPage({
   const completedIds = new Set<any>((progress ?? []).filter((p) => p.completed).map((p) => p.lesson_id));
   const lockedIds = isAdminPreview
     ? new Set<string>()
-    : computeLockedIds(ordered, completedIds, enrollmentRow?.enrolled_at ?? null);
+    : computeLockedLessonIds(ordered, completedIds, enrollmentRow?.enrolled_at ?? null);
 
   const totalLessons = ordered.filter((l) => !isLessonComingSoon(l)).length;
   const completedLessons = ordered.filter(
@@ -325,30 +326,3 @@ export default async function CourseDetailPage({
   );
 }
 
-function computeLockedIds(
-  ordered: Lesson[],
-  completedIds: Set<string>,
-  enrolledAt: string | null,
-): Set<string> {
-  const locked = new Set<string>();
-  for (let i = 0; i < ordered.length; i++) {
-    const l = ordered[i];
-    if (l.is_free_preview || l.is_coming_soon) continue;
-
-    if (l.is_locked && i > 0) {
-      let prevIdx = i - 1;
-      while (prevIdx >= 0 && ordered[prevIdx].is_coming_soon) prevIdx--;
-      if (prevIdx >= 0) {
-        const prev = ordered[prevIdx];
-        if (!completedIds.has(prev.id)) locked.add(l.id);
-      }
-    }
-
-    if (l.drip_days && enrolledAt) {
-      const unlockAt = new Date(enrolledAt).getTime() + l.drip_days * 86400000;
-      if (Date.now() < unlockAt) locked.add(l.id);
-    }
-    if (l.drip_date && Date.now() < new Date(l.drip_date).getTime()) locked.add(l.id);
-  }
-  return locked;
-}

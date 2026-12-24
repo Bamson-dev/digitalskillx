@@ -309,6 +309,8 @@ export type LessonProgress = {
   lesson_id: string;
   completed: boolean;
   watch_percentage: number;
+  /** Resume position in seconds (migration 0073). */
+  position_seconds: number;
   completed_at: string | null;
   updated_at: string;
 };
