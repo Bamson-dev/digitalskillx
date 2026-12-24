@@ -10,7 +10,42 @@ export type CommerceCheckoutMeta = {
   bundle_id?: string;
   digital_product_id?: string;
   course_ids?: string[];
+  digital_product_ids?: string[];
 };
+
+export type FunnelCheckoutMeta = {
+  items: Array<{
+    type: "course" | "digital_product";
+    id: string;
+    title: string;
+    surface: string;
+    amount_ngn: number;
+  }>;
+  source_type?: string | null;
+  source_id?: string | null;
+};
+
+/** Student sales funnel attribution written at checkout initialize. */
+export function readFunnelMeta(paystackData: unknown): FunnelCheckoutMeta | null {
+  if (!paystackData || typeof paystackData !== "object") return null;
+  const funnel = (paystackData as Record<string, unknown>).funnel;
+  if (!funnel || typeof funnel !== "object") return null;
+  const f = funnel as Record<string, unknown>;
+  if (!Array.isArray(f.items)) return null;
+  const items = f.items.filter(
+    (i): i is FunnelCheckoutMeta["items"][number] =>
+      Boolean(i) &&
+      typeof i === "object" &&
+      typeof (i as Record<string, unknown>).id === "string" &&
+      typeof (i as Record<string, unknown>).surface === "string",
+  );
+  if (!items.length) return null;
+  return {
+    items,
+    source_type: typeof f.source_type === "string" ? f.source_type : null,
+    source_id: typeof f.source_id === "string" ? f.source_id : null,
+  };
+}
 
 export function readCommerceMeta(paystackData: unknown): CommerceCheckoutMeta | null {
   if (!paystackData || typeof paystackData !== "object") return null;
@@ -30,6 +65,9 @@ export function readCommerceMeta(paystackData: unknown): CommerceCheckoutMeta | 
   const courseIds = Array.isArray(c.course_ids)
     ? c.course_ids.filter((x): x is string => typeof x === "string")
     : [];
+  const digitalProductIds = Array.isArray(c.digital_product_ids)
+    ? c.digital_product_ids.filter((x): x is string => typeof x === "string")
+    : [];
   return {
     kind,
     offer_id: typeof c.offer_id === "string" ? c.offer_id : undefined,
@@ -37,6 +75,7 @@ export function readCommerceMeta(paystackData: unknown): CommerceCheckoutMeta | 
     digital_product_id:
       typeof c.digital_product_id === "string" ? c.digital_product_id : undefined,
     course_ids: courseIds,
+    digital_product_ids: digitalProductIds,
   };
 }
 
@@ -67,6 +106,47 @@ export async function fulfillCommercePurchase(params: {
   if (params.primaryCourseId) courseIds.add(params.primaryCourseId);
   if (tx?.course_id) courseIds.add(tx.course_id);
   for (const id of meta?.course_ids ?? []) courseIds.add(id);
+
+  // Student sales funnel: one payment can carry extra digital products
+  // (order bump, bundle). Grant each entitlement; idempotent.
+  const extraDigitalIds = new Set<string>(meta?.digital_product_ids ?? []);
+  if (tx?.digital_product_id) extraDigitalIds.add(tx.digital_product_id);
+  for (const digitalProductId of extraDigitalIds) {
+    try {
+      await grantDigitalProductEntitlement(params.admin, {
+        studentId: params.studentId,
+        digitalProductId,
+        transactionId: tx?.id ?? null,
+      });
+    } catch (err) {
+      console.error("[fulfillCommercePurchase] digital entitlement failed", digitalProductId, err);
+    }
+  }
+
+  // Funnel revenue attribution, once per reference + surface + target
+  // (partial unique index). Best effort: analytics never block access.
+  const funnelMeta = readFunnelMeta(tx?.provider_data ?? tx?.paystack_data);
+  if (funnelMeta) {
+    for (const item of funnelMeta.items) {
+      try {
+        await params.admin.from("funnel_events").insert({
+          student_id: params.studentId,
+          email: params.buyerEmail ?? null,
+          event_type: "purchased",
+          surface: item.surface,
+          source_type: funnelMeta.source_type ?? null,
+          source_id: funnelMeta.source_id ?? null,
+          target_type: item.type,
+          target_id: item.id,
+          target_title: item.title,
+          amount_ngn: Math.max(0, Math.round(Number(item.amount_ngn) || 0)),
+          reference: params.reference,
+        });
+      } catch {
+        // Duplicate on retry or funnel tables not migrated yet.
+      }
+    }
+  }
 
   if (tx?.bundle_id) {
     const bundleResult = await enrollStudentInBundle(params.admin, {

@@ -291,9 +291,11 @@ async function main() {
 
   let scheduler = null;
   let purchaseScheduler = null;
+  let funnelScheduler = null;
   let stopping = false;
   let restartScheduled = false;
   let purchaseRestartScheduled = false;
+  let funnelRestartScheduled = false;
 
   const stopChild = (child, signal = "SIGTERM") => {
     if (child && child.exitCode === null && child.signalCode === null) child.kill(signal);
@@ -366,6 +368,38 @@ async function main() {
 
   if (process.env.NODE_ENV === "production") startPurchaseScheduler();
 
+  // Student funnel sales emails run inside the container every six hours;
+  // the engine itself enforces one sales email per student per two days.
+  const startFunnelScheduler = () => {
+    if (stopping || app.exitCode !== null || app.signalCode !== null) return;
+    funnelScheduler = spawn(process.execPath, [join(root, "scripts/funnel-email-scheduler.mjs")], {
+      cwd: root,
+      env: process.env,
+      stdio: "inherit",
+    });
+    const scheduleFunnelRestart = () => {
+      if (stopping || funnelRestartScheduled || app.exitCode !== null || app.signalCode !== null) return;
+      funnelRestartScheduled = true;
+      console.error("[digitalskillx] Funnel email scheduler stopped; restarting it in 10 seconds");
+      setTimeout(() => {
+        funnelRestartScheduled = false;
+        startFunnelScheduler();
+      }, 10_000).unref();
+    };
+    funnelScheduler.on("error", (err) => {
+      console.error("[digitalskillx] Could not start funnel email scheduler:", err.message);
+      scheduleFunnelRestart();
+    });
+    funnelScheduler.on("exit", (code) => {
+      if (!stopping && app.exitCode === null && app.signalCode === null) {
+        console.error("[digitalskillx] Funnel email scheduler exited with code " + (code ?? "unknown"));
+        scheduleFunnelRestart();
+      }
+    });
+  };
+
+  if (process.env.NODE_ENV === "production") startFunnelScheduler();
+
   const finish = (code, signal) => {
     stopping = true;
     if (signal) {
@@ -378,6 +412,7 @@ async function main() {
 
   app.on("exit", (code, signal) => {
     stopChild(purchaseScheduler);
+    stopChild(funnelScheduler);
     if (scheduler && scheduler.exitCode === null && scheduler.signalCode === null) {
       stopChild(scheduler);
       scheduler.once("exit", () => finish(code, signal));
@@ -392,6 +427,7 @@ async function main() {
       stopping = true;
       stopChild(scheduler, signal);
       stopChild(purchaseScheduler, signal);
+      stopChild(funnelScheduler, signal);
       stopChild(app, signal);
     });
   }

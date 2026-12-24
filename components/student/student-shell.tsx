@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  ShoppingBag,
   X,
 } from "lucide-react";
 import { signOut } from "@/app/(auth)/actions";
@@ -23,6 +24,7 @@ const nav = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/my-learning", label: "My Learning", icon: Library },
   { href: "/courses", label: "My Courses", icon: BookOpen },
+  { href: "/store", label: "Store", icon: ShoppingBag },
   { href: "/certificates", label: "Certificates", icon: Award },
   { href: "/support", label: "Support", icon: HelpCircle },
   { href: "/settings", label: "Account", icon: Settings },
@@ -32,6 +34,7 @@ const bottomTabs = [
   { href: "/dashboard", label: "Home", icon: LayoutDashboard },
   { href: "/my-learning", label: "Learn", icon: BookOpen },
   { href: "/courses", label: "Courses", icon: BookOpen },
+  { href: "/store", label: "Store", icon: ShoppingBag },
   { href: "/certificates", label: "Certs", icon: Award },
   { href: "/settings", label: "Account", icon: Settings },
 ];

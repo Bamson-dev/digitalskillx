@@ -1,0 +1,251 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClientAsync } from "@/lib/supabase/admin";
+import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
+import { bundlePriceNgn, productKey, quotePrice } from "@/lib/funnel/core";
+import {
+  ensureFunnelSetup,
+  findProduct,
+  isPaidStudent,
+  loadFunnelCatalog,
+  loadOwnedKeys,
+  recordFunnelEvent,
+  resolveOffer,
+} from "@/lib/funnel/server";
+import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
+
+export const metadata: Metadata = { title: "Checkout" };
+export const dynamic = "force-dynamic";
+
+/**
+ * Funnel checkout: main product, order bump tick box above the pay
+ * button, one payment. Student price only for students with a paid
+ * purchase; the public pays the public price.
+ */
+export default async function FunnelCheckoutPage({
+  searchParams,
+}: {
+  searchParams: { product?: string; bundle?: string; surface?: string };
+}) {
+  await bootstrapRuntimeSecrets();
+  const admin = await createAdminClientAsync();
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  let email = "";
+  let fullName = "";
+  if (user) {
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("email, full_name")
+      .eq("id", user.id)
+      .maybeSingle();
+    email = profile?.email ?? user.email ?? "";
+    fullName = profile?.full_name ?? "";
+  }
+
+  let catalog = await loadFunnelCatalog(admin);
+  const setup = await ensureFunnelSetup(admin, catalog);
+  catalog = setup.catalog;
+  const [ownedKeys, student] = await Promise.all([
+    loadOwnedKeys(admin, user?.id ?? null),
+    isPaidStudent(admin, user?.id ?? null, catalog),
+  ]);
+  const surface = ["store", "lesson", "completion", "email", "bundle"].includes(
+    searchParams.surface ?? "",
+  )
+    ? searchParams.surface!
+    : "checkout";
+
+  if (searchParams.bundle === "1") {
+    const unowned = catalog.filter((p) => !ownedKeys.has(productKey(p)));
+    if (!student || unowned.length < 2) {
+      return (
+        <Shell>
+          <h1 className="font-display text-2xl font-bold text-neutral-900">
+            Complete your collection
+          </h1>
+          <p className="mt-2 text-sm text-neutral-600">
+            {student
+              ? "You already own almost everything in the store."
+              : "This price is for students who have bought before. Log in with your student account, or buy your first course to unlock student pricing."}
+          </p>
+          <Link href="/store" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">
+            Go to the student store
+          </Link>
+        </Shell>
+      );
+    }
+    const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
+    const price = bundlePriceNgn(publicTotal);
+    void recordFunnelEvent(admin, {
+      studentId: user?.id ?? null,
+      email: email || null,
+      eventType: "shown",
+      surface: "bundle",
+      target: { type: unowned[0].type, id: unowned[0].id, title: "Complete collection" },
+    });
+    return (
+      <Shell>
+        <h1 className="font-display text-2xl font-bold text-neutral-900">
+          Complete your collection
+        </h1>
+        <ul className="mt-4 space-y-2 text-sm text-neutral-800">
+          {unowned.map((p) => (
+            <li key={productKey(p)} className="flex justify-between gap-3">
+              <span>{p.title}</span>
+              <span className="line-through">{formatNgn(p.publicPriceNgn)}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-4 text-sm text-neutral-700">
+          Public total <span className="line-through">{formatNgn(publicTotal)}</span>. You pay{" "}
+          <span className="text-lg font-bold text-[#C00000]">{formatNgn(price)}</span> once, and
+          every product above is added to your dashboard.
+        </p>
+        <div className="mt-6">
+          <FunnelCheckoutForm
+            productKey={null}
+            bundle
+            surface="bundle"
+            mainTitle="Complete collection"
+            mainPriceNgn={price}
+            bump={null}
+            needsDetails={!user}
+            initialEmail={email}
+            initialName={fullName}
+          />
+        </div>
+      </Shell>
+    );
+  }
+
+  const [type, id] = String(searchParams.product ?? "").split(":");
+  const product =
+    type === "course" || type === "digital_product" ? findProduct(catalog, type, id) : null;
+  if (!product) {
+    return (
+      <Shell>
+        <h1 className="font-display text-2xl font-bold text-neutral-900">Product not found</h1>
+        <p className="mt-2 text-sm text-neutral-600">
+          This product is not available. Browse the store for current products.
+        </p>
+        <Link href="/store" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">
+          Go to the student store
+        </Link>
+      </Shell>
+    );
+  }
+  if (ownedKeys.has(productKey(product))) {
+    return (
+      <Shell>
+        <h1 className="font-display text-2xl font-bold text-neutral-900">You already own this</h1>
+        <p className="mt-2 text-sm text-neutral-600">
+          {product.title} is already in your dashboard.
+        </p>
+        <Link href="/dashboard" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">
+          Go to your dashboard
+        </Link>
+      </Shell>
+    );
+  }
+
+  const quote = quotePrice(product, { isStudent: student });
+  const bump = resolveOffer({
+    source: product,
+    slot: "bump",
+    catalog,
+    map: setup.map,
+    ownedKeys,
+    isStudent: student,
+    excludeKeys: new Set([productKey(product)]),
+  });
+  if (bump) {
+    void recordFunnelEvent(admin, {
+      studentId: user?.id ?? null,
+      email: email || null,
+      eventType: "shown",
+      surface: "bump",
+      source: { type: product.type, id: product.id },
+      target: { type: bump.product.type, id: bump.product.id, title: bump.product.title },
+    });
+  }
+  const inside = [...product.learningOutcomes, ...product.contents]
+    .filter((s) => s.trim().length > 3)
+    .slice(0, 8);
+
+  return (
+    <Shell>
+      <h1 className="font-display text-2xl font-bold text-neutral-900">{product.title}</h1>
+      {product.shortDescription || product.description ? (
+        <p className="mt-2 text-sm leading-6 text-neutral-700">
+          {(product.shortDescription || product.description).slice(0, 600)}
+        </p>
+      ) : null}
+      {inside.length ? (
+        <div className="mt-4 rounded-xl bg-neutral-50 p-4">
+          <p className="text-sm font-bold text-neutral-900">What is inside</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-neutral-700">
+            {inside.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <p className="mt-4 text-sm text-neutral-700">
+        {quote.priceNgn < quote.publicPriceNgn ? (
+          <>
+            Public price <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>.
+            Your {quote.isLaunchPrice ? "launch" : "student"} price is{" "}
+            <span className="text-lg font-bold text-[#C00000]">{formatNgn(quote.priceNgn)}</span>.
+          </>
+        ) : (
+          <>
+            Price{" "}
+            <span className="text-lg font-bold text-neutral-900">
+              {formatNgn(quote.publicPriceNgn)}
+            </span>
+            .
+          </>
+        )}
+      </p>
+      {quote.isLaunchPrice && quote.launchEndsAt ? (
+        <p className="mt-1 text-sm font-semibold text-[#C00000]">
+          <LaunchCountdown endsAt={quote.launchEndsAt} />
+        </p>
+      ) : null}
+      <div className="mt-6">
+        <FunnelCheckoutForm
+          productKey={productKey(product)}
+          bundle={false}
+          surface={surface}
+          mainTitle={product.title}
+          mainPriceNgn={quote.priceNgn}
+          bump={
+            bump
+              ? {
+                  title: bump.product.title,
+                  priceNgn: bump.quote.priceNgn,
+                  publicPriceNgn: bump.quote.publicPriceNgn,
+                }
+              : null
+          }
+          needsDetails={!user}
+          initialEmail={email}
+          initialName={fullName}
+        />
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="mx-auto w-full max-w-xl px-4 py-10">
+      <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm">{children}</div>
+    </main>
+  );
+}
