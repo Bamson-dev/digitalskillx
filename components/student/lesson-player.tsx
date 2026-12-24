@@ -17,10 +17,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { resolveVideo, youtubeLessonEmbedUrl } from "@/lib/video";
+import { resolveVideo } from "@/lib/video";
+import { YoutubeLessonPlayer } from "@/components/student/youtube-lesson-player";
 import { displayStudentLessonTitle } from "@/lib/lesson-display";
 import { linkifyLessonNotes, shouldShowLessonNotesPanel } from "@/lib/lesson-notes";
-import { siteUrl } from "@/lib/org";
 import { cn } from "@/lib/utils";
 import type { Lesson, Bookmark as BookmarkType } from "@/types/database";
 import { MarkLessonCompleteButton } from "@/components/student/mark-lesson-complete-button";
@@ -48,6 +48,8 @@ export function LessonPlayer({
   totalLessons,
   prevLessonId,
   nextLessonId,
+  nextLessonTitle,
+  isYoutubeLesson = false,
 }: {
   lesson: Lesson;
   studentEmail: string;
@@ -58,12 +60,22 @@ export function LessonPlayer({
   totalLessons: number;
   prevLessonId?: string | null;
   nextLessonId?: string | null;
+  nextLessonTitle?: string | null;
+  /** True when this lesson plays through the custom YouTube player. The
+   *  lesson row itself arrives with the video id already stripped out. */
+  isYoutubeLesson?: boolean;
 }) {
   const lessonTitle = displayStudentLessonTitle(lesson.title);
 
   return (
     <div className="space-y-0">
-      <LessonContent lesson={lesson} studentEmail={studentEmail} />
+      <LessonContent
+        lesson={lesson}
+        studentEmail={studentEmail}
+        isYoutubeLesson={isYoutubeLesson}
+        nextLessonId={nextLessonId}
+        nextLessonTitle={nextLessonTitle}
+      />
 
       {shouldShowLessonNotesPanel(lesson.lesson_type, lesson.content_text) ? (
         <div className="px-4 pt-5 sm:px-0 sm:pt-6">
@@ -212,7 +224,19 @@ function LessonNotesPanel({ contentText }: { contentText: string }) {
   );
 }
 
-function LessonContent({ lesson, studentEmail }: { lesson: Lesson; studentEmail: string }) {
+function LessonContent({
+  lesson,
+  studentEmail,
+  isYoutubeLesson,
+  nextLessonId,
+  nextLessonTitle,
+}: {
+  lesson: Lesson;
+  studentEmail: string;
+  isYoutubeLesson: boolean;
+  nextLessonId?: string | null;
+  nextLessonTitle?: string | null;
+}) {
   const lessonTitle = displayStudentLessonTitle(lesson.title);
   switch (lesson.lesson_type) {
     case "video":
@@ -226,7 +250,12 @@ function LessonContent({ lesson, studentEmail }: { lesson: Lesson; studentEmail:
             url={lesson.content_url}
             requiredPct={lesson.required_watch_pct}
             lessonId={lesson.id}
+            lessonTitle={lessonTitle}
+            durationSeconds={lesson.duration_seconds}
             studentEmail={studentEmail}
+            isYoutubeLesson={isYoutubeLesson}
+            nextLessonId={nextLessonId}
+            nextLessonTitle={nextLessonTitle}
           />
         </Suspense>
       );
@@ -271,6 +300,27 @@ function LessonContent({ lesson, studentEmail }: { lesson: Lesson; studentEmail:
       );
     case "slides":
     case "embed":
+      if (isYoutubeLesson) {
+        return (
+          <Suspense
+            fallback={
+              <div className="aspect-video border-y border-neutral-200 bg-neutral-950 sm:border" />
+            }
+          >
+            <VideoContent
+              url={null}
+              requiredPct={lesson.required_watch_pct}
+              lessonId={lesson.id}
+              lessonTitle={lessonTitle}
+              durationSeconds={lesson.duration_seconds}
+              studentEmail={studentEmail}
+              isYoutubeLesson
+              nextLessonId={nextLessonId}
+              nextLessonTitle={nextLessonTitle}
+            />
+          </Suspense>
+        );
+      }
       return (
         <div className="overflow-hidden border-y border-neutral-200 bg-black sm:border">
           {lesson.content_url ? (
@@ -315,18 +365,29 @@ function VideoContent({
   url,
   requiredPct,
   lessonId,
+  lessonTitle,
+  durationSeconds,
   studentEmail,
+  isYoutubeLesson,
+  nextLessonId,
+  nextLessonTitle,
 }: {
   url: string | null;
   requiredPct: number;
   lessonId: string;
+  lessonTitle: string;
+  durationSeconds: number | null;
   studentEmail: string;
+  isYoutubeLesson: boolean;
+  nextLessonId?: string | null;
+  nextLessonTitle?: string | null;
 }) {
   const video = resolveVideo(url);
   const fileRef = useRef<HTMLVideoElement>(null);
   const reported = useRef(false);
   const searchParams = useSearchParams();
   const seekSeconds = parseSeekSeconds(searchParams.get("t"));
+  const autoplay = searchParams.get("autoplay") === "1";
 
   useEffect(() => {
     const el = fileRef.current;
@@ -357,6 +418,25 @@ function VideoContent({
     else el.addEventListener("loadedmetadata", seek, { once: true });
   }, [seekSeconds, url]);
 
+  // Every YouTube lesson plays through the custom player, even if a caller
+  // forgot the flag: the id is then still only fetched from the server.
+  if (isYoutubeLesson || video?.provider === "youtube") {
+    return (
+      <div className="relative overflow-hidden bg-black sm:border sm:border-neutral-200">
+        <YoutubeLessonPlayer
+          lessonId={lessonId}
+          title={lessonTitle}
+          studentEmail={studentEmail}
+          durationSeconds={durationSeconds}
+          nextLessonId={nextLessonId}
+          nextLessonTitle={nextLessonTitle}
+          seekSeconds={seekSeconds}
+          autoplay={autoplay}
+        />
+      </div>
+    );
+  }
+
   if (!video) {
     return (
       <div className="border-y border-neutral-200 bg-neutral-50 px-4 py-10 text-sm text-neutral-500 sm:border">
@@ -382,19 +462,6 @@ function VideoContent({
             playsInline
           />
           <FileVideoControls videoRef={fileRef} />
-        </div>
-      ) : video.provider === "youtube" ? (
-        <div className="relative aspect-video">
-          <div className="pointer-events-auto absolute left-0 top-0 z-[5] h-12 w-28" aria-hidden />
-          <iframe
-            key={`yt-${seekSeconds}`}
-            src={youtubeLessonEmbedUrl(video.id, siteUrl(), seekSeconds)}
-            className="aspect-video w-full"
-            title="Lesson video"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
         </div>
       ) : video.provider === "vimeo" ? (
         <iframe

@@ -37,6 +37,9 @@ import {
   getTelegramSettings,
   isTelegramReminderDismissed,
 } from "@/lib/telegram-visibility-server";
+import { computeLockedLessonIds } from "@/lib/lesson-locking";
+import { isYoutubeLesson, stripLessonVideoSecrets } from "@/lib/youtube-player";
+import { displayStudentLessonTitle } from "@/lib/lesson-display";
 import {
   resolveTelegramUrl,
   shouldShowTelegramReminder,
@@ -197,7 +200,7 @@ export default async function LessonPage({ params }: { params: { id: string } })
   );
   const lockedIds = isAdminPreview
     ? new Set<string>()
-    : computeLockedIds(ordered, completedIds, enrollment?.enrolled_at ?? null);
+    : computeLockedLessonIds(ordered, completedIds, enrollment?.enrolled_at ?? null);
 
   const { data: quiz } = await supabase
     .from("quizzes")
@@ -228,6 +231,19 @@ export default async function LessonPage({ params }: { params: { id: string } })
   const prevLessonId = currentPos > 0 ? ordered[currentPos - 1]?.id ?? null : null;
   const nextLessonId =
     currentPos >= 0 && currentPos < ordered.length - 1 ? ordered[currentPos + 1]?.id ?? null : null;
+  const nextLessonTitle =
+    currentPos >= 0 && currentPos < ordered.length - 1
+      ? displayStudentLessonTitle(ordered[currentPos + 1]?.title)
+      : null;
+  // The browser must never receive a YouTube video id: strip ids/URLs from
+  // every lesson sent to client components. The player fetches the id from
+  // the authenticated, enrolment-checked video endpoint on play.
+  const safeModules = sortedModules.map((mod) => ({
+    ...mod,
+    lessons: (mod.lessons ?? []).map((item) => stripLessonVideoSecrets(item)),
+  }));
+  const safeLesson = stripLessonVideoSecrets(lesson);
+  const lessonIsYoutube = isYoutubeLesson(lesson);
 
   const completedLessons = ordered.filter((item) => completedIds.has(item.id)).length;
   const lessonsLeft = totalLessons - completedLessons;
@@ -306,7 +322,7 @@ export default async function LessonPage({ params }: { params: { id: string } })
     <LessonLearningLayout
       courseId={courseId}
       courseTitle={course?.title ?? "Course"}
-      modules={sortedModules}
+      modules={safeModules}
       currentLessonId={lesson.id}
       completedIds={[...completedIds]}
       lockedIds={[...lockedIds]}
@@ -359,7 +375,9 @@ export default async function LessonPage({ params }: { params: { id: string } })
             </div>
           ) : null}
           <LessonPlayer
-            lesson={lesson}
+            lesson={safeLesson}
+            isYoutubeLesson={lessonIsYoutube}
+            nextLessonTitle={nextLessonTitle}
             studentEmail={profile.email}
             completed={lessonCompleted}
             note={note?.content ?? ""}
@@ -426,37 +444,10 @@ export default async function LessonPage({ params }: { params: { id: string } })
         snapshot={buildContinuitySnapshot({
           courseId,
           courseTitle: course?.title ?? "Course",
-          modules: sortedModules,
+          modules: safeModules,
         })}
       />
     </LessonLearningLayout>
   );
 }
 
-function computeLockedIds(
-  ordered: Lesson[],
-  completedIds: Set<string>,
-  enrolledAt: string | null,
-): Set<string> {
-  const locked = new Set<string>();
-  for (let i = 0; i < ordered.length; i++) {
-    const l = ordered[i];
-    if (l.is_free_preview || l.is_coming_soon) continue;
-
-    if (l.is_locked && i > 0) {
-      let prevIdx = i - 1;
-      while (prevIdx >= 0 && ordered[prevIdx].is_coming_soon) prevIdx--;
-      if (prevIdx >= 0) {
-        const prev = ordered[prevIdx];
-        if (!completedIds.has(prev.id)) locked.add(l.id);
-      }
-    }
-
-    if (l.drip_days && enrolledAt) {
-      const unlockAt = new Date(enrolledAt).getTime() + l.drip_days * 86400000;
-      if (Date.now() < unlockAt) locked.add(l.id);
-    }
-    if (l.drip_date && Date.now() < new Date(l.drip_date).getTime()) locked.add(l.id);
-  }
-  return locked;
-}

@@ -1,4 +1,5 @@
 import type { ContinuityCourseSnapshot } from "@/lib/course-continuity/offline-store";
+import { youtubeId } from "@/lib/video";
 
 type LessonLike = {
   id: string;
@@ -39,7 +40,12 @@ export function buildContinuitySnapshot(params: {
             id: lesson.id,
             title: lesson.title,
             position: lesson.position,
-            videoUrl: lesson.content_url ?? null,
+            // Never persist a YouTube URL/id on the device: student
+            // YouTube lessons only play via the authenticated player.
+            videoUrl:
+              lesson.content_url && youtubeId(lesson.content_url)
+                ? null
+                : lesson.content_url ?? null,
             videoProvider: lesson.lesson_type ?? null,
             durationSeconds: lesson.duration_seconds ?? null,
           })),

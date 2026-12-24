@@ -8,11 +8,14 @@ import {
   type ContinuityCourseSnapshot,
   type ContinuityLessonSnapshot,
 } from "@/lib/course-continuity/offline-store";
-import { resolveVideo } from "@/lib/video";
+import { resolveVideo, youtubeId } from "@/lib/video";
 
 function lessonVideoSrc(lesson: ContinuityLessonSnapshot): string | null {
   const url = lesson.videoUrl?.trim();
   if (!url) return null;
+  // Legacy snapshots may hold a YouTube URL. Never embed it here: student
+  // YouTube lessons play only through the authenticated lesson player.
+  if (youtubeId(url)) return null;
   return resolveVideo(url)?.embedUrl ?? url;
 }
 
@@ -125,7 +128,11 @@ export function ContinueLearningClient() {
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Video link was not saved for this lesson. Try opening it from My Courses when the site is healthy.
+              This lesson plays in your classroom.{" "}
+              <Link href={`/lessons/${activeLesson.id}`} className="font-semibold text-primary underline">
+                Open the lesson
+              </Link>{" "}
+              to watch it.
             </p>
           )}
         </div>
