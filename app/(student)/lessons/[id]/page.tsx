@@ -13,6 +13,7 @@ import { LessonPlayer } from "@/components/student/lesson-player";
 import { LessonComingSoonView } from "@/components/student/lesson-coming-soon-view";
 import { isLessonComingSoon } from "@/lib/lesson-coming-soon";
 import { LessonAttachments } from "@/components/student/lesson-attachments";
+import { LessonOffer } from "@/components/funnel/lesson-offer";
 import { CourseResources } from "@/components/student/course-resources";
 import { CourseCertificateGoal } from "@/components/student/course-certificate-goal";
 import {
@@ -387,6 +388,10 @@ export default async function LessonPage({ params }: { params: { id: string } })
             prevLessonId={prevLessonId}
             nextLessonId={nextLessonId}
           />
+
+          {enrolled && !isAdminPreview ? (
+            <LessonOffer studentId={studentId} courseId={courseId} lessonTitle={lesson.title} />
+          ) : null}
 
           <LessonAttachments attachments={attachments ?? []} />
 

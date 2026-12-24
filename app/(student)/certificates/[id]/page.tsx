@@ -9,6 +9,7 @@ import { CertificateShareButton } from "@/components/certificate-share-button";
 import { CopyVerifyLinkButton } from "@/components/certificates/copy-verify-link-button";
 import { PrintButton } from "@/components/print-button";
 import { qrDataUrl } from "@/lib/qr";
+import { CompletionOffer } from "@/components/funnel/completion-offer";
 import { ORG, siteUrl } from "@/lib/org";
 
 export const metadata: Metadata = { title: "Certificate" };
@@ -73,6 +74,8 @@ export default async function CertificateDetailPage({ params }: { params: { id: 
           shows the revoked status.
         </p>
       ) : null}
+
+      <CompletionOffer studentId={profile.id} courseId={cert.courseId} />
 
       <CertificateView
         studentName={cert.recipientName}
