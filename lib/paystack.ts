@@ -24,6 +24,8 @@ export type InitializeParams = {
   metadata: Record<string, string>;
   /** Pre-fills customer name on Paystack checkout. */
   customerName?: string;
+  /** Payment channels to offer, e.g. card, bank, ussd, bank_transfer. */
+  channels?: string[];
 };
 
 export async function initializeTransaction(
@@ -45,6 +47,7 @@ export async function initializeTransaction(
       metadata: params.metadata,
       currency: params.currency,
       ...(params.customerName ? { name: params.customerName } : {}),
+      ...(params.channels?.length ? { channels: params.channels } : {}),
     }),
   });
   const json = await res.json();
@@ -91,6 +94,14 @@ export type VerifiedTransaction = {
   };
   page?: { slug?: string; name?: string } | null;
   plan?: { name?: string; plan_code?: string } | null;
+  authorization?: {
+    authorization_code?: string;
+    last4?: string;
+    reusable?: boolean;
+    channel?: string;
+    bank?: string;
+    card_type?: string;
+  } | null;
 };
 
 const PAYSTACK_VERIFY_TIMEOUT_MS = 12_000;
@@ -120,6 +131,56 @@ export async function verifyTransaction(
 
 export function generateReference() {
   return `dsx_${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+/**
+ * Charge a saved card authorization (one-click upsell). Only ever called
+ * after an explicit buyer tap and only when the funnel one-click setting
+ * is ON. The authorization code stays server-side.
+ */
+export async function chargeAuthorization(
+  params: {
+    authorizationCode: string;
+    email: string;
+    amountMinor: number;
+    reference: string;
+    metadata: Record<string, string>;
+  },
+  supabase?: SupabaseClient<Database>,
+) {
+  const secret = await getPaystackSecretKey(supabase);
+  const res = await fetch(`${BASE}/transaction/charge_authorization`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      authorization_code: params.authorizationCode,
+      email: params.email,
+      amount: params.amountMinor,
+      reference: params.reference,
+      metadata: params.metadata,
+      currency: "NGN",
+    }),
+  });
+  const json = await res.json();
+  if (!json.status) {
+    throw new Error(json.message ?? "Card charge failed");
+  }
+  return json.data as { status: string; reference: string; amount: number };
+}
+
+/** True when the configured secret key is a Paystack test key. Never exposes the key. */
+export async function paystackTestMode(
+  supabase?: SupabaseClient<Database>,
+): Promise<boolean> {
+  try {
+    const secret = await getPaystackSecretKey(supabase);
+    return secret.trim().startsWith("sk_test_");
+  } catch {
+    return false;
+  }
 }
 
 /** Set PAYSTACK_USD_ENABLED=true when your Paystack account supports USD settlement. */

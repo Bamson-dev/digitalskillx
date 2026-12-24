@@ -66,6 +66,7 @@ const insightsNav: NavItem[] = [
   { href: "/admin/certificates", label: "Certificates", icon: Award },
   { href: "/admin/manual-track", label: "Manual track", icon: Crosshair },
   { href: "/admin/offers", label: "Offers", icon: Percent },
+  { href: "/admin/funnel", label: "Student Funnel", icon: ShoppingBag },
   { href: "/admin/digital-products", label: "Digital products", icon: Tag },
   { href: "/admin/business", label: "Business", icon: Briefcase },
   { href: "/admin/segments", label: "Segments", icon: UsersRound },
