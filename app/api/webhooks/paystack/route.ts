@@ -17,6 +17,7 @@ import { handleLeadthurHandoffRequest } from "@/lib/leadthur-handoff-handler";
 import { ensurePurchaseEnrollment } from "@/lib/purchase";
 import { trackNativeCoursePurchase } from "@/lib/native-purchase-tracking";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
+import { captureSavedAuthorization } from "@/lib/funnel/server";
 import { secureLog } from "@/lib/secure-log";
 import type { Json } from "@/types/database";
 
@@ -141,6 +142,7 @@ export async function POST(request: NextRequest) {
       } else {
         await recoveryOnPaymentSucceeded(admin, reference);
       }
+      if (buyerEmail) { const {data:prof}=await admin.from("profiles").select("id").ilike("email",buyerEmail).maybeSingle(); if(prof?.id) await captureSavedAuthorization(admin,reference,prof.id,buyerEmail).catch(()=>null); }
       return NextResponse.json({
         received: true,
         external: true,

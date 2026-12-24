@@ -16,6 +16,10 @@ import { recommendCourses } from "@/lib/recommendations";
 import { DashboardCompanionWelcome } from "@/components/student/dashboard-companion-welcome";
 import { fetchVisibleStudentAnnouncements } from "@/lib/platform-announcements";
 import { formatDate, toPercent } from "@/lib/utils";
+import { WelcomeOfferCard } from "@/components/funnel/welcome-offer";
+import { createAdminClientAsync } from "@/lib/supabase/admin";
+import { loadStore } from "@/lib/funnel/server";
+import { productKey, quotePrice } from "@/lib/funnel/core";
 import { TelegramJoinCard } from "@/components/student/telegram-join";
 import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
 
@@ -75,6 +79,7 @@ export default async function StudentDashboardPage() {
     ? await resumeLessonPath(profile.id, continueCourse.course.id)
     : null;
 
+  const admin=await createAdminClientAsync(); const store=await loadStore({admin,studentId:profile.id}).catch(()=>null); const welcome=store?.products.find(x=>!store.ownedKeys.has(productKey(x))); const welcomeQuote=welcome?quotePrice(welcome,{isStudent:store!.isStudent}):null;
   const telegramCard = await getDashboardTelegram(myCourses.map((row) => row.courseId));
 
   const activeCourses = myCourses.filter(({ course, pct }) => course && pct < 100);
@@ -85,6 +90,7 @@ export default async function StudentDashboardPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       <DashboardCompanionWelcome />
+      {welcome&&welcomeQuote?<WelcomeOfferCard title={welcome.title} contents={welcome.contents.length?welcome.contents:[welcome.shortDescription]} price={welcomeQuote.priceNgn} publicPrice={welcome.publicPriceNgn} href={`/funnel/checkout?product=${productKey(welcome)}&surface=store`} />:null}
       <header>
         <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl">
           {firstName}, pick up where you left off
