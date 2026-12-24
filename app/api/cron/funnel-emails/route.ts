@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
   await bootstrapRuntimeSecrets();
   const admin = await createAdminClientAsync();
   try {
-    const result = await runFunnelEmails(admin);
+    const result = await runFunnelEmails(admin,new Date(),300);
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return NextResponse.json(

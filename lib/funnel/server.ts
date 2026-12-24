@@ -577,7 +577,7 @@ export async function captureSavedAuthorization(
     const verified = await verifyTransaction(reference);
     const auth = verified?.authorization;
     if (!auth?.authorization_code) return { last4: null, reusable: false };
-    if (studentId) {
+    if (studentId && auth.reusable) {
       await admin.from("funnel_saved_authorizations").upsert(
         {
           student_id: studentId,
@@ -900,6 +900,9 @@ export async function runFunnelEmails(
     }
   }
 
+  // Welcome Day3/Day6 for new students
+  const {data:newProfiles}=await admin.from("profiles").select("id,email,full_name,created_at,role").eq("role","student").gte("created_at",since(9)).lte("created_at",since(3)).limit(1000);
+  for(const profile of (newProfiles??[]) as Array<Record<string,any>>){const age=(now.getTime()-new Date(profile.created_at).getTime())/DAY_MS;const step=age>=6?2:1;candidates.push({studentId:profile.id,email:profile.email,fullName:profile.full_name,trigger:step===1?"welcome_day3_store":"welcome_day6_offer",step,target:catalog[0],sourceTitle:null,context:"post_purchase",dedupeKey:`welcome:${profile.id}:${step}`});}
   // Dedupe against the log before doing per-student work.
   const keys = candidates.map((c) => c.dedupeKey);
   const { data: already } = keys.length
