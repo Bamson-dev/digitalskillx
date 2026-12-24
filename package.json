@@ -17,6 +17,7 @@
     "check-env": "node scripts/check-env.mjs",
     "test:cert": "node scripts/certification/run-regression.mjs",
     "test:unit": "node scripts/certification/run-unit.mjs",
+    "test:youtube-player": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-youtube-lesson-player.mjs",
     "test:enrollment-links": "node scripts/certification/test-enrollment-links.mjs",
     "test:sales-pages": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-sales-pages.mjs && node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-sales-pages-phase2.mjs && node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-sales-conversion-phase3.mjs",
     "test:customer-business": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-customer-business-phase5.mjs",
@@ -60,7 +61,6 @@
     "test:bachs": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-bachs-webhook.mjs",
     "test:telegram": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-telegram-visibility.mjs",
     "test:lesson-notes": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-lesson-notes.mjs",
-    "test:youtube-player": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-youtube-lesson-player.mjs",
     "test:student-funnel": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-student-funnel.mjs"
   },
   "dependencies": {
