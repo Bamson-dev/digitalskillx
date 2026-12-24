@@ -27,6 +27,7 @@ export function CourseMediaImage({
   src,
   alt,
   title,
+  subtitle,
   aspect = "video",
   sizes = "(max-width: 640px) 100vw, 33vw",
   priority = false,
@@ -38,6 +39,8 @@ export function CourseMediaImage({
   src: string | null | undefined;
   alt: string;
   title?: string;
+  /** Real subtitle for the fallback cover mockup when there is no image. */
+  subtitle?: string | null;
   aspect?: CourseMediaAspect;
   sizes?: string;
   priority?: boolean;
@@ -73,7 +76,7 @@ export function CourseMediaImage({
           onError={() => setFailed(true)}
         />
       ) : (
-        <CourseThumbnailPlaceholder title={label} size={placeholderSize} />
+        <CourseThumbnailPlaceholder title={label} subtitle={subtitle} size={placeholderSize} />
       )}
     </div>
   );

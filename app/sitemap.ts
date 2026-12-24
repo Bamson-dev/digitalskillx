@@ -26,13 +26,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const admin = await createAdminClientAsync();
     const { data: courses, error } = await admin
       .from("courses")
-      .select("id, updated_at")
+      .select("id, title, price_ngn, updated_at")
       .eq("visibility", "published");
 
     if (error) {
       console.error("[sitemap] courses query failed:", error.message);
       return staticPages;
     }
+
+    const { productPagePath } = await import("@/lib/product-pages");
+    const productPages: MetadataRoute.Sitemap = (courses ?? [])
+      .filter((c) => Number(c.price_ngn) > 0 && c.title)
+      .map((c) => ({
+        url: `${base}${productPagePath({ id: c.id, title: c.title })}`,
+        lastModified: c.updated_at ? new Date(c.updated_at) : new Date(),
+        changeFrequency: "weekly" as const,
+        priority: 0.8,
+      }));
 
     const coursePages: MetadataRoute.Sitemap = (courses ?? []).map((c) => ({
       url: `${base}/course/${c.id}`,
@@ -136,6 +146,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     return [
       ...staticPages,
       ...coursePages,
+      ...productPages,
       ...categoryPages,
       ...learnPages,
       ...guidePages,

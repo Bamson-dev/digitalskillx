@@ -48,6 +48,13 @@ export type FunnelProduct = {
   learningOutcomes: string[];
   contents: string[]; // module / lesson titles, true facts from the product
   launchedAt: string | null;
+  // Listing facts for /p sales pages and the listings audit. Optional
+  // so existing constructors and tests keep working.
+  lessonCount?: number;
+  moduleCount?: number;
+  genericLessonTitles?: number;
+  lessonsMissingLength?: number;
+  priceUsd?: number;
 };
 
 export function productKey(p: { type: FunnelProductType; id: string }): string {

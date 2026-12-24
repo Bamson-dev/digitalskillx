@@ -9,12 +9,23 @@ export function isGenericImportModuleTitle(title: string) {
   return GENERIC_MODULE_TITLE.test(title.trim());
 }
 
+/** Raw link titles, for example a pasted Drive URL, are not titles. */
+export function isRawUrlTitle(title: string | null | undefined) {
+  const trimmed = title?.trim() ?? "";
+  return /^https?:\/\/\S+$/i.test(trimmed) || /^www\.\S+$/i.test(trimmed);
+}
+
+export function isUnusableLessonTitle(title: string | null | undefined) {
+  const trimmed = title?.trim() ?? "";
+  return !trimmed || isGenericImportModuleTitle(trimmed) || isRawUrlTitle(trimmed);
+}
+
 export function displayStudentLessonTitle(
   title: string | null | undefined,
   fallback = "Untitled lesson",
 ) {
-  const trimmed = title?.trim() ?? "";
-  if (!trimmed || isGenericImportModuleTitle(trimmed)) return fallback;
+  const trimmed = title?.trim().replace(/\s+/g, " ") ?? "";
+  if (isUnusableLessonTitle(trimmed)) return fallback;
   return trimmed;
 }
 
@@ -51,9 +62,10 @@ export function normalizeOutlineModules(modules: ModuleWithLessons[]): ModuleWit
 }
 
 export function formatLessonDuration(seconds: number | null | undefined) {
-  if (!seconds || seconds <= 0) return null;
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
   if (mins >= 60) {
     const hours = Math.floor(mins / 60);
     const remMins = mins % 60;

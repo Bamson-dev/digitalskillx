@@ -1,5 +1,5 @@
 import { createAdminClientAsync } from "@/lib/supabase/admin";
-import { lessonTopicTag, productKey } from "@/lib/funnel/core";
+import { lessonTopicTag } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -10,6 +10,7 @@ import {
   resolveOffer,
 } from "@/lib/funnel/server";
 import { LessonOfferCard } from "@/components/funnel/funnel-client";
+import { productPagePath } from "@/lib/product-pages";
 
 /**
  * Slim lesson offer below the video. Max one per lesson, tagged by the
@@ -69,7 +70,7 @@ export async function LessonOffer({
         title={offer.product.title}
         priceNgn={offer.quote.priceNgn}
         publicPriceNgn={offer.quote.publicPriceNgn}
-        href={`/funnel/checkout?product=${productKey(offer.product)}&surface=lesson`}
+        href={productPagePath(offer.product, "lesson")}
         targetType={offer.product.type}
         targetId={offer.product.id}
         sourceType={source.type}

@@ -27,7 +27,7 @@ import { getPublishedSalesPageForCourse } from "@/lib/sales-pages/service";
 import { salesPageImportEnabled } from "@/lib/sales-pages/feature-flag";
 
 const courseSelect =
-  "id, title, description, short_description, thumbnail_url, price_ngn, price_usd, learning_outcomes, instructor_name, instructor_bio, promo_video_url, is_coming_soon, certificate_enabled, category:course_categories(name), modules(id, title, position, lessons(id, title, position, lesson_type))";
+  "id, title, description, short_description, thumbnail_url, price_ngn, price_usd, learning_outcomes, instructor_name, instructor_bio, promo_video_url, is_coming_soon, certificate_enabled, category:course_categories(name), modules(id, title, position, lessons(id, title, position, lesson_type, duration_seconds))";
 
 export async function generateMetadata({
   params,

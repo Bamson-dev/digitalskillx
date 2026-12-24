@@ -61,7 +61,8 @@
     "test:bachs": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-bachs-webhook.mjs",
     "test:telegram": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-telegram-visibility.mjs",
     "test:lesson-notes": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-lesson-notes.mjs",
-    "test:student-funnel": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-student-funnel.mjs"
+    "test:student-funnel": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-student-funnel.mjs",
+    "test:grow-sales-pages": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grow-sales-pages.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1106.0",
