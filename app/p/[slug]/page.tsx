@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { siteUrl } from "@/lib/org";
-import { productKey, quotePrice, type FunnelProduct } from "@/lib/funnel/core";
+import { productKey, quotePrice, type FunnelProduct, formatNgn } from "@/lib/funnel/core";
 import {
   isPaidStudent,
   loadFunnelCatalog,
@@ -26,8 +26,10 @@ import { readImpersonation } from "@/lib/impersonation";
 import { resolveMetaPixelId } from "@/lib/purchase-tracking-payload";
 import { runtimeEnv } from "@/lib/runtime-env";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
-import { formatNgn, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { LaunchCountdown } from "@/components/funnel/funnel-client";
 import { MetaPixelView } from "@/components/product-pages/meta-pixel-view";
+import { logFallback } from "@/lib/funnel/fallback";
+import { PlainProductList } from "@/components/funnel/plain-product-list";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -143,7 +145,7 @@ export async function generateMetadata({
   };
 }
 
-export default async function ProductOrImportedPage({
+async function ProductOrImportedPageInner({
   params,
   searchParams,
 }: {
@@ -468,4 +470,27 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+export default async function ProductOrImportedPage(props: {
+  params: { slug: string };
+  searchParams: { surface?: string };
+}) {
+  try {
+    return await ProductOrImportedPageInner(props);
+  } catch (error) {
+    if ((error as { digest?: string })?.digest?.startsWith("NEXT_NOT_FOUND")) throw error;
+    logFallback("p/[slug]", error, { slug: props.params.slug });
+    const admin = await createAdminClientAsync().catch(() => null);
+    const catalog = admin ? await loadFunnelCatalog(admin).catch(() => [] as FunnelProduct[]) : [];
+    const product = findProductBySlug(catalog, props.params.slug);
+    return (
+      <PlainProductList
+        products={product ? [product] : catalog}
+        heading={product ? product.title : "Courses and products"}
+        buttonLabel="Get it now"
+        hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`}
+      />
+    );
+  }
 }

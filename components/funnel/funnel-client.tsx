@@ -3,10 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { formatNgn } from "@/lib/funnel/core";
 
-export function formatNgn(amount: number): string {
-  return `₦${Math.round(amount).toLocaleString("en-NG")}`;
-}
 
 /** Real countdown to the end of a launch window. */
 export function LaunchCountdown({ endsAt }: { endsAt: string }) {

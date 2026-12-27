@@ -1,5 +1,6 @@
 import "server-only";
 import type { DbClient } from "@/lib/db/client";
+import { sanitizeProducts } from "@/lib/funnel/fallback";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { nairaToKobo } from "@/lib/currency";
 import { siteUrl } from "@/lib/org";
@@ -178,7 +179,7 @@ export async function loadFunnelCatalog(
       priceUsd: Number(d.price_usd) || 0,
     });
   }
-  return products;
+  return sanitizeProducts(products, "catalog", { allowZeroPrice: opts.includeZeroPrice });
 }
 
 export function findProduct(

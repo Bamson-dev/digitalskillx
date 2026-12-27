@@ -3,7 +3,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
-import { bundlePriceNgn, productKey, quotePrice } from "@/lib/funnel/core";
+import { bundlePriceNgn, productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -13,8 +13,10 @@ import {
   recordFunnelEvent,
   resolveOffer,
 } from "@/lib/funnel/server";
-import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
+import { logFallback } from "@/lib/funnel/fallback";
+import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { readImpersonation } from "@/lib/impersonation";
 
 export const metadata: Metadata = { title: "Checkout" };
@@ -64,8 +66,10 @@ export default async function FunnelCheckoutPage({
       loadOwnedKeys(admin, studentId).catch(() => new Set<string>()),
       isPaidStudent(admin, studentId, catalog).catch(() => false),
     ]);
-  } catch {
-    return (<Shell><h1 className="font-display text-2xl font-bold text-neutral-900">Checkout is unavailable right now</h1><p className="mt-2 text-sm text-neutral-600">Your courses are safe. Try again in a few minutes.</p><Link href="/store" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">Go to the student store</Link></Shell>);
+  } catch (error) {
+    logFallback("checkout", error, { product: searchParams.product ?? null });
+    const products = await loadFunnelCatalog(admin).catch(() => []);
+    return <PlainProductList products={products} heading="Checkout" buttonLabel="Get it now" hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`} />;
   }
   const surface = ["store", "lesson", "completion", "email", "bundle"].includes(
     searchParams.surface ?? "",
