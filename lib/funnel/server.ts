@@ -33,6 +33,15 @@ import {
   type OfferMapEntry,
   type PriceQuote,
 } from "@/lib/funnel/core";
+import {
+  lagosDayKey,
+  lagosDayStart,
+  promoCapForToday,
+  welcomeHiddenUntil,
+  welcomeStep,
+  PROMO_BASE_DAILY_CAP,
+} from "@/lib/grow/core";
+import { runtimeEnv } from "@/lib/runtime-env";
 
 export type FunnelSettings = {
   oneClickEnabled: boolean;
@@ -63,7 +72,24 @@ export async function getFunnelSettings(admin: DbClient): Promise<FunnelSettings
   };
 }
 
+/**
+ * One-click may only be switched ON after a Paystack test-mode charge
+ * has passed. That proof is recorded by setting
+ * FUNNEL_ONE_CLICK_TEST_MODE_PASSED=true in the server environment;
+ * unset (the default) means not passed and one-click stays OFF.
+ * Turning one-click OFF is always allowed.
+ */
+export function oneClickTestModePassed(): boolean {
+  return runtimeEnv("FUNNEL_ONE_CLICK_TEST_MODE_PASSED") === "true";
+}
+
 export async function setOneClickEnabled(admin: DbClient, enabled: boolean) {
+  if (enabled && !oneClickTestModePassed()) {
+    throw new Error(
+      "One-click cannot be switched ON until a Paystack test-mode charge has passed " +
+        "(set FUNNEL_ONE_CLICK_TEST_MODE_PASSED=true in the server environment after the test).",
+    );
+  }
   const { error } = await admin
     .from("funnel_settings")
     .upsert(
@@ -71,6 +97,67 @@ export async function setOneClickEnabled(admin: DbClient, enabled: boolean) {
       { onConflict: "id" },
     );
   if (error) throw new Error(error.message);
+}
+
+/**
+ * Saved-authorization counts for the admin panel. Counts only: the
+ * authorization codes themselves never leave the server.
+ */
+export async function countSavedAuthorizations(
+  admin: DbClient,
+): Promise<{ reusable: number; total: number } | null> {
+  const [reusable, total] = await Promise.all([
+    admin
+      .from("funnel_saved_authorizations")
+      .select("student_id", { count: "exact", head: true })
+      .eq("reusable", true),
+    admin
+      .from("funnel_saved_authorizations")
+      .select("student_id", { count: "exact", head: true }),
+  ]);
+  if (reusable.error || total.error) {
+    console.error(
+      "[funnel] saved authorization count failed",
+      reusable.error?.message ?? total.error?.message,
+    );
+    return null;
+  }
+  return { reusable: reusable.count ?? 0, total: total.count ?? 0 };
+}
+
+// ── Welcome card dismissal (server-side, replaces localStorage) ─────
+
+export async function isWelcomeCardHidden(
+  admin: DbClient,
+  studentId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const { data, error } = await admin
+    .from("funnel_welcome_dismissals")
+    .select("hide_until")
+    .eq("student_id", studentId)
+    .maybeSingle();
+  if (error) {
+    // Pre-migration or a read hiccup must not crash the dashboard;
+    // the new-student age gate still applies.
+    console.error("[funnel] welcome dismissal lookup failed", error.message);
+    return false;
+  }
+  return Boolean(data?.hide_until && new Date(data.hide_until).getTime() > now.getTime());
+}
+
+export async function dismissWelcomeCard(
+  admin: DbClient,
+  studentId: string,
+  now: Date = new Date(),
+): Promise<string> {
+  const hideUntil = welcomeHiddenUntil(now);
+  const { error } = await admin.from("funnel_welcome_dismissals").upsert(
+    { student_id: studentId, hide_until: hideUntil, updated_at: now.toISOString() },
+    { onConflict: "student_id" },
+  );
+  if (error) throw new Error(error.message);
+  return hideUntil;
 }
 
 // ── Catalog ──────────────────────────────────────────────────────────
@@ -755,6 +842,136 @@ type EmailCandidate = {
   dedupeKey: string;
 };
 
+export type PromoCapState = {
+  dailyCap: number;
+  sentToday: number;
+  remainingToday: number;
+  bounceRate: number | null;
+  complaintRate: number | null;
+};
+
+const PROMO_SENT_STATUSES = ["sent", "bounced", "complained"];
+
+/**
+ * True daily promo cap, enforced across every 6-hourly run.
+ *
+ * The cap state lives in funnel_settings (promo_daily_cap +
+ * promo_cap_day, migration 0076): it advances at most once per Lagos
+ * day, by +50%, and only when the last 7 days' bounce rate is under
+ * 2% and complaint rate under 0.1%. Otherwise it holds at 300.
+ * sentToday counts today's funnel_email_log sends (Lagos day), so
+ * four runs in a day share one cap instead of 300 each.
+ *
+ * Health feed: email_suppressions rows with reason bounce/complaint
+ * created in the last 7 days (funnel promo bounces/complaints land
+ * there via the Resend webhook; recovery/campaign suppressions count
+ * too, which is conservative) over funnel promo sends in the same
+ * window. Under 100 sends, or any read error, rates are unknown and
+ * the cap holds at 300 rather than ramping on no data. Before
+ * migration 0076 the cap columns are missing and this still enforces
+ * a flat 300/day from the log count.
+ */
+export async function resolvePromoDailyCap(
+  admin: DbClient,
+  now: Date = new Date(),
+): Promise<PromoCapState> {
+  const todayKey = lagosDayKey(now);
+  const dayStart = lagosDayStart(todayKey).toISOString();
+  const weekStart = new Date(now.getTime() - 7 * DAY_MS).toISOString();
+
+  const [sentTodayRes, sentWeekRes, suppressionsRes, settingsRes] = await Promise.all([
+    admin
+      .from("funnel_email_log")
+      .select("id", { count: "exact", head: true })
+      .in("status", PROMO_SENT_STATUSES)
+      .gte("created_at", dayStart),
+    admin
+      .from("funnel_email_log")
+      .select("id", { count: "exact", head: true })
+      .in("status", PROMO_SENT_STATUSES)
+      .gte("created_at", weekStart),
+    admin
+      .from("email_suppressions")
+      .select("reason")
+      .in("reason", ["bounce", "complaint"])
+      .gte("created_at", weekStart)
+      .limit(10000),
+    admin
+      .from("funnel_settings")
+      .select("promo_daily_cap, promo_cap_day")
+      .eq("id", "default")
+      .maybeSingle(),
+  ]);
+
+  if (sentTodayRes.error) {
+    // Without today's count the cap cannot be enforced; fail closed.
+    throw new Error(`funnel promo cap: sent-today count failed: ${sentTodayRes.error.message}`);
+  }
+  const sentToday = sentTodayRes.count ?? 0;
+
+  let bounceRate: number | null = null;
+  let complaintRate: number | null = null;
+  const sentWeek = sentWeekRes.count ?? 0;
+  if (!sentWeekRes.error && !suppressionsRes.error && sentWeek >= 100) {
+    const rows = (suppressionsRes.data ?? []) as Array<{ reason: string }>;
+    bounceRate = rows.filter((r) => r.reason === "bounce").length / sentWeek;
+    complaintRate = rows.filter((r) => r.reason === "complaint").length / sentWeek;
+  } else if (sentWeekRes.error || suppressionsRes.error) {
+    console.error(
+      "[funnel-emails] bounce/complaint feed read failed; holding promo cap at base",
+      sentWeekRes.error?.message ?? suppressionsRes.error?.message,
+    );
+  }
+
+  let dailyCap = PROMO_BASE_DAILY_CAP;
+  if (settingsRes.error) {
+    console.error(
+      "[funnel-emails] promo cap state unreadable (migration 0076 pending?); flat base cap",
+      settingsRes.error.message,
+    );
+  } else {
+    const rawDay = settingsRes.data?.promo_cap_day;
+    const storedDay =
+      rawDay instanceof Date
+        ? rawDay.toISOString().slice(0, 10)
+        : rawDay && /^\d{4}-\d{2}-\d{2}/.test(String(rawDay))
+          ? String(rawDay).slice(0, 10)
+          : null;
+    const resolved = promoCapForToday({
+      storedCap: settingsRes.data?.promo_daily_cap ?? null,
+      storedDay,
+      todayKey,
+      bounceRate,
+      complaintRate,
+    });
+    dailyCap = resolved.cap;
+    if (resolved.advance) {
+      const { error } = await admin.from("funnel_settings").upsert(
+        {
+          id: "default",
+          promo_daily_cap: dailyCap,
+          promo_cap_day: todayKey,
+          updated_at: now.toISOString(),
+        },
+        { onConflict: "id" },
+      );
+      if (error) {
+        // Cap is still enforced for this run; the next run recomputes
+        // the same value from the un-advanced state.
+        console.error("[funnel-emails] promo cap state write failed", error.message);
+      }
+    }
+  }
+
+  return {
+    dailyCap,
+    sentToday,
+    remainingToday: Math.max(0, dailyCap - sentToday),
+    bounceRate,
+    complaintRate,
+  };
+}
+
 /**
  * Daily funnel email engine. Rules enforced here: max one sales email
  * per student per 2 days, stop when the target is bought, stop-sales
@@ -764,8 +981,17 @@ type EmailCandidate = {
 export async function runFunnelEmails(
   admin: DbClient,
   now: Date = new Date(),
-  limit: number = 200,
-): Promise<{ sent: number; skipped: number; candidates: number }> {
+  limit?: number,
+): Promise<{
+  sent: number;
+  skipped: number;
+  candidates: number;
+  logErrors: number;
+  dailyCap: number;
+  sentToday: number;
+  bounceRate: number | null;
+  complaintRate: number | null;
+}> {
   const { sendEmail } = await import("@/lib/email");
   const { formatLetter } = await import("@/lib/email/format-letter");
   const { filterSuppressedRecipients } = await import("@/lib/email/suppression");
@@ -774,7 +1000,18 @@ export async function runFunnelEmails(
   const setup = await ensureFunnelSetup(admin, catalog);
   catalog = setup.catalog;
   const map = setup.map;
-  if (!catalog.length) return { sent: 0, skipped: 0, candidates: 0 };
+  const capState = await resolvePromoDailyCap(admin, now);
+  const runLimit = Math.min(capState.remainingToday, limit ?? capState.remainingToday);
+  const capReport = {
+    logErrors: 0,
+    dailyCap: capState.dailyCap,
+    sentToday: capState.sentToday,
+    bounceRate: capState.bounceRate,
+    complaintRate: capState.complaintRate,
+  };
+  if (!catalog.length || runLimit <= 0) {
+    return { sent: 0, skipped: 0, candidates: 0, ...capReport };
+  }
 
   const candidates: EmailCandidate[] = [];
   const since = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
@@ -907,14 +1144,41 @@ export async function runFunnelEmails(
     }
   }
 
-  // Welcome Day3/Day6 for new students
-  const {data:newProfiles}=await admin.from("profiles").select("id,email,full_name,created_at,role").eq("role","student").gte("created_at",since(9)).lte("created_at",since(3)).limit(1000);
-  for(const profile of (newProfiles??[]) as Array<Record<string,any>>){const age=(now.getTime()-new Date(profile.created_at).getTime())/DAY_MS;const step=age>=6?2:1;candidates.push({studentId:profile.id,email:profile.email,fullName:profile.full_name,trigger:step===1?"welcome_day3_store":"welcome_day6_offer",step,target:catalog[0],sourceTitle:null,context:"post_purchase",dedupeKey:`welcome:${profile.id}:${step}`});}
+  // Welcome Day3/Day6 for new students. The dedupe row for these
+  // triggers needs migration 0076 (0073's check constraint rejected
+  // welcome_day3_store / welcome_day6_offer, so they resent every run).
+  const { data: newProfiles } = await admin
+    .from("profiles")
+    .select("id, email, full_name, created_at, role")
+    .eq("role", "student")
+    .gte("created_at", since(9))
+    .lte("created_at", since(3))
+    .limit(1000);
+  for (const profile of (newProfiles ?? []) as Array<Record<string, any>>) {
+    const ageDays = (now.getTime() - new Date(profile.created_at).getTime()) / DAY_MS;
+    const step = welcomeStep(ageDays);
+    if (!step) continue;
+    candidates.push({
+      studentId: profile.id,
+      email: profile.email,
+      fullName: profile.full_name,
+      trigger: step === 1 ? "welcome_day3_store" : "welcome_day6_offer",
+      step,
+      target: catalog[0],
+      sourceTitle: null,
+      context: "post_purchase",
+      dedupeKey: `welcome:${profile.id}:${step}`,
+    });
+  }
   // Dedupe against the log before doing per-student work.
   const keys = candidates.map((c) => c.dedupeKey);
-  const { data: already } = keys.length
+  const { data: already, error: dedupeError } = keys.length
     ? await admin.from("funnel_email_log").select("dedupe_key").in("dedupe_key", keys)
-    : { data: [] };
+    : { data: [], error: null };
+  if (dedupeError) {
+    // Sending without the dedupe read risks duplicate promo email.
+    throw new Error(`funnel email dedupe read failed: ${dedupeError.message}`);
+  }
   const doneKeys = new Set((already ?? []).map((r: any) => r.dedupe_key));
   const fresh = candidates.filter((c) => !doneKeys.has(c.dedupeKey));
 
@@ -924,10 +1188,31 @@ export async function runFunnelEmails(
 
   let sent = 0;
   let skipped = 0;
+  let logErrors = 0;
   const sentThisRun = new Set<string>();
 
+  // Claim the dedupe row before sending. Supabase-style inserts return
+  // { error } instead of throwing, so the old try/catch swallowed the
+  // 0073 constraint failure and welcome mail resent every 6h. A failed
+  // claim now stops the send (dedupe cannot be guaranteed) and is
+  // counted in logErrors in the run report.
+  const claimLog = async (row: Record<string, unknown>): Promise<boolean> => {
+    const { error } = await admin.from("funnel_email_log").insert(row);
+    if (error) {
+      logErrors += 1;
+      console.error(
+        "[funnel-emails] funnel_email_log insert failed; not sending",
+        row.dedupe_key,
+        row.trigger_type,
+        error.message,
+      );
+      return false;
+    }
+    return true;
+  };
+
   for (const candidate of fresh) {
-    if (sent >= limit) break;
+    if (sent >= runLimit) break;
     if (sentThisRun.has(candidate.studentId)) continue;
     if (optoutStudents.has(candidate.studentId)) {
       skipped += 1;
@@ -967,16 +1252,14 @@ export async function runFunnelEmails(
         })?.product ?? null;
     }
     if (!target) {
-      try {
-        await admin.from("funnel_email_log").insert({
-          student_id: candidate.studentId,
-          email: candidate.email || "unknown",
-          trigger_type: candidate.trigger,
-          step: candidate.step,
-          dedupe_key: candidate.dedupeKey,
-          status: "skipped",
-        });
-      } catch {}
+      await claimLog({
+        student_id: candidate.studentId,
+        email: candidate.email || "unknown",
+        trigger_type: candidate.trigger,
+        step: candidate.step,
+        dedupe_key: candidate.dedupeKey,
+        status: "skipped",
+      });
       skipped += 1;
       continue;
     }
@@ -1044,6 +1327,23 @@ export async function runFunnelEmails(
       footerHtml,
     });
 
+    // Claim first (status sent, so today's cap count includes it even
+    // if the post-send update fails); a failed send flips it to skipped.
+    const claimed = await claimLog({
+      student_id: candidate.studentId,
+      email,
+      trigger_type: candidate.trigger,
+      step: candidate.step,
+      target_type: target.type,
+      target_id: target.id,
+      dedupe_key: candidate.dedupeKey,
+      status: "sent",
+    });
+    if (!claimed) {
+      skipped += 1;
+      continue;
+    }
+
     const result = await sendEmail({
       to: email,
       subject: copy.subject,
@@ -1055,18 +1355,23 @@ export async function runFunnelEmails(
       tags: [{ name: "funnel_trigger", value: candidate.trigger }],
     });
     const ok = "messageId" in result && Boolean(result.messageId);
-    try {
-      await admin.from("funnel_email_log").insert({
-        student_id: candidate.studentId,
-        email,
-        trigger_type: candidate.trigger,
-        step: candidate.step,
-        target_type: target.type,
-        target_id: target.id,
-        dedupe_key: candidate.dedupeKey,
-        status: ok ? "sent" : "skipped",
-      });
-    } catch {}
+    const { error: logUpdateError } = await admin
+      .from("funnel_email_log")
+      .update(
+        ok
+          ? { status: "sent", provider_message_id: (result as { messageId: string }).messageId }
+          : { status: "skipped" },
+      )
+      .eq("dedupe_key", candidate.dedupeKey);
+    if (logUpdateError) {
+      // The claim row exists, so this cannot resend next run; surface it.
+      logErrors += 1;
+      console.error(
+        "[funnel-emails] funnel_email_log update failed",
+        candidate.dedupeKey,
+        logUpdateError.message,
+      );
+    }
     if (ok) {
       sent += 1;
       sentThisRun.add(candidate.studentId);
@@ -1082,7 +1387,70 @@ export async function runFunnelEmails(
     }
   }
 
-  return { sent, skipped, candidates: fresh.length };
+  return {
+    sent,
+    skipped,
+    candidates: fresh.length,
+    ...capReport,
+    logErrors,
+    sentToday: capState.sentToday + sent,
+  };
+}
+
+/**
+ * Bounce/complaint feed for funnel promo email: match the Resend
+ * event to its funnel_email_log row by provider message id, mark the
+ * row, and write the global suppression the daily-cap ramp reads
+ * (hard bounces and complaints only; soft bounces are recorded on
+ * the log row but do not suppress or count against the ramp).
+ */
+export async function recordFunnelEmailDeliveryEvent(
+  admin: DbClient,
+  evt: {
+    type?: string;
+    data?: { email_id?: string; bounce?: { type?: string; message?: string } };
+  },
+): Promise<{ handled: boolean }> {
+  const status =
+    evt.type === "email.bounced"
+      ? "bounced"
+      : evt.type === "email.complained"
+        ? "complained"
+        : null;
+  const messageId = evt.data?.email_id;
+  if (!status || !messageId) return { handled: false };
+  const { data: row, error } = await admin
+    .from("funnel_email_log")
+    .select("id, email, status")
+    .eq("provider_message_id", messageId)
+    .maybeSingle();
+  if (error) {
+    console.error("[funnel-emails] delivery event lookup failed", error.message);
+    return { handled: false };
+  }
+  if (!row) return { handled: false };
+
+  const { error: updateError } = await admin
+    .from("funnel_email_log")
+    .update({ status })
+    .eq("id", row.id);
+  if (updateError) {
+    console.error("[funnel-emails] delivery event log update failed", updateError.message);
+  }
+
+  const softBounce =
+    status === "bounced" && /transient|temporary|soft/i.test(evt.data?.bounce?.type ?? "");
+  if (!softBounce && row.email) {
+    const { error: suppressionError } = await admin.from("email_suppressions").insert({
+      email: String(row.email).toLowerCase(),
+      reason: status === "complained" ? "complaint" : "bounce",
+      source: "funnel_email",
+    });
+    if (suppressionError && !/duplicate|unique/i.test(suppressionError.message)) {
+      console.error("[funnel-emails] suppression insert failed", suppressionError.message);
+    }
+  }
+  return { handled: true };
 }
 
 export { lessonTopicTag, oneClickAllowed, isLaunchLive };

@@ -46,6 +46,8 @@ export function FunnelPanel() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [oneClick, setOneClick] = useState(false);
   const [testMode, setTestMode] = useState(false);
+  const [testModePassed, setTestModePassed] = useState(false);
+  const [savedAuth, setSavedAuth] = useState<{ reusable: number; total: number } | null>(null);
   const [tablesReady, setTablesReady] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -62,6 +64,8 @@ export function FunnelPanel() {
       setStats(json.stats ?? null);
       setOneClick(Boolean(json.settings?.oneClickEnabled));
       setTestMode(Boolean(json.settings?.paystackTestMode));
+      setTestModePassed(Boolean(json.settings?.oneClickTestModePassed));
+      setSavedAuth(json.settings?.savedAuthorizations ?? null);
       setTablesReady(json.settings?.tablesReady !== false);
       setError(null);
     } catch (err) {
@@ -185,19 +189,28 @@ export function FunnelPanel() {
           When ON, a student who paid by card can add the upsell with one tap on the saved card.
           When OFF, every upsell goes through a prefilled Paystack checkout (card, bank transfer
           or USSD). Nothing is ever charged without the student tapping Yes.
-          {testMode
-            ? " Paystack is currently in test mode."
-            : " Paystack is not in test mode, so one-click stays OFF until it is switched on here after a test."}
+          {testMode ? " Paystack is currently in test mode." : " Paystack is not in test mode."}
+          {testModePassed
+            ? " A Paystack test-mode charge has passed, so one-click can be switched on here."
+            : " One-click cannot be switched ON until a Paystack test-mode charge has passed and FUNNEL_ONE_CLICK_TEST_MODE_PASSED=true is set in the server environment."}
+        </p>
+        <p className="mt-1 text-sm text-neutral-600">
+          Saved card authorizations:{" "}
+          {savedAuth
+            ? `${savedAuth.reusable} reusable of ${savedAuth.total} saved`
+            : "count unavailable"}
+          . Counts only; card authorization codes are never shown.
         </p>
         <button
           type="button"
+          disabled={!oneClick && !testModePassed}
           onClick={() =>
             post(
               { action: "set_one_click", oneClickEnabled: !oneClick },
               `One-click charging is now ${oneClick ? "OFF" : "ON"}.`,
             )
           }
-          className={`mt-4 inline-flex h-11 items-center rounded-lg px-5 text-sm font-bold text-white ${
+          className={`mt-4 inline-flex h-11 items-center rounded-lg px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 ${
             oneClick ? "bg-green-700" : "bg-neutral-700"
           }`}
         >

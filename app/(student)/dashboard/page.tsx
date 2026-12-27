@@ -18,7 +18,8 @@ import { fetchVisibleStudentAnnouncements } from "@/lib/platform-announcements";
 import { formatDate, toPercent } from "@/lib/utils";
 import { WelcomeOfferCard } from "@/components/funnel/welcome-offer";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
-import { loadStore } from "@/lib/funnel/server";
+import { isWelcomeCardHidden, loadStore } from "@/lib/funnel/server";
+import { isNewStudent } from "@/lib/grow/core";
 import { productKey, quotePrice } from "@/lib/funnel/core";
 import { TelegramJoinCard } from "@/components/student/telegram-join";
 import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
@@ -82,10 +83,14 @@ export default async function StudentDashboardPage() {
     ? await safeSection("dashboard", "resume", profile.id, () => resumeLessonPath(profile.id, continueCourse.course!.id), null)
     : null;
 
-  const store = await safeSection("dashboard", "welcome-offer", profile.id, async () => {
-    const admin = await createAdminClientAsync();
-    return loadStore({ admin, studentId: profile.id });
-  }, null);
+  // Welcome card: new students only (first 14 days), server-side dismissal.
+  const store = isNewStudent(profile.created_at)
+    ? await safeSection("dashboard", "welcome-offer", profile.id, async () => {
+        const admin = await createAdminClientAsync();
+        if (await isWelcomeCardHidden(admin, profile.id)) return null;
+        return loadStore({ admin, studentId: profile.id });
+      }, null)
+    : null;
   const welcome = store?.products.find((x) => !store.ownedKeys.has(productKey(x)));
   const welcomeQuote = welcome && store ? (() => { try { return quotePrice(welcome, { isStudent: store.isStudent }); } catch { return null; } })() : null;
   const telegramCard = await safeSection("dashboard", "telegram", profile.id, () => getDashboardTelegram(myCourses.map((row) => row.courseId)), null);

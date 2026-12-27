@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { GrandSlamOfferCard } from "@/components/funnel/offer-card";
 import { grandSlamOffer } from "@/lib/grand-slam-offers";
 import type { FunnelProduct } from "@/lib/funnel/core";
 
 /**
  * Welcome offer card. This is the only card with Not now, which
- * hides it for 7 days. Copy comes from the structured Grand Slam
- * offer for the product title, so raw module names never show.
+ * hides it for 7 days via a server-side dismissal (the server also
+ * restricts it to new students). Copy comes from the structured
+ * Grand Slam offer for the product title, so raw module names
+ * never show.
  */
 export function WelcomeOfferCard({
   title,
@@ -28,11 +30,7 @@ export function WelcomeOfferCard({
   /** Legacy single link, kept for older callers. */
   href?: string;
 }) {
-  const [hide, setHide] = useState(true);
-  useEffect(() => {
-    const value = localStorage.getItem("welcome_offer_hide_until");
-    setHide(Boolean(value && Date.now() < Number(value)));
-  }, []);
+  const [hide, setHide] = useState(false);
   if (hide) return null;
 
   const product: FunnelProduct = {
@@ -63,11 +61,11 @@ export function WelcomeOfferCard({
       checkoutHref={checkoutHref ?? detailsHref}
       eyebrow="Welcome offer"
       onNotNow={() => {
-        localStorage.setItem(
-          "welcome_offer_hide_until",
-          String(Date.now() + 7 * 864e5),
-        );
         setHide(true);
+        void fetch("/api/funnel/welcome-dismiss", {
+          method: "POST",
+          credentials: "include",
+        }).catch(() => {});
       }}
     />
   );
