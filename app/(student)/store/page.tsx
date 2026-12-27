@@ -29,6 +29,24 @@ export default async function StudentStorePage() {
   if (!loaded) return (<div className="mx-auto max-w-3xl px-4 py-10 text-center"><h1 className="text-xl font-bold">Store is unavailable right now</h1><p className="mt-2 text-sm">Your courses are safe. <Link href="/courses" className="underline">Go to My courses</Link></p></div>);
   const { admin, store } = loaded;
 
+  // Precompute each card inside a guard: one bad product row (null title,
+  // bad price, broken image data) must never crash the whole store page.
+  const cards = store.products.flatMap((product) => {
+    try {
+      return [{
+        product,
+        owned: store.ownedKeys.has(productKey(product)),
+        quote: quotePrice(product, { isStudent: store.isStudent }),
+        path: productPagePath(product, "store"),
+        summary: fallbackSummary(product),
+        title: String(product.title ?? "Course"),
+      }];
+    } catch (error) {
+      console.error("[store] skipping bad product", product?.id, error);
+      return [];
+    }
+  });
+
   for (const product of store.products.slice(0, 12)) {
     if (!store.ownedKeys.has(productKey(product))) {
       void recordFunnelEvent(admin, {
@@ -81,30 +99,28 @@ export default async function StudentStorePage() {
         </section>
       ) : null}
 
-      {store.products.length === 0 ? (
+      {cards.length === 0 ? (
         <p className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-6 py-10 text-center text-sm text-neutral-600">
           No paid products are in the store yet.
         </p>
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {store.products.map((product) => {
-            const owned = store.ownedKeys.has(productKey(product));
-            const quote = quotePrice(product, { isStudent: store.isStudent });
+          {cards.map(({ product, owned, quote, path, summary, title }) => {
             return (
               <li
                 key={productKey(product)}
                 className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white"
               >
                 <Link
-                  href={productPagePath(product, "store")}
+                  href={path}
                   className="relative block h-36 w-full overflow-hidden"
-                  aria-label={`See details for ${product.title}`}
+                  aria-label={`See details for ${title}`}
                 >
                   <CourseMediaImage
                     src={product.imageUrl}
-                    alt={product.title}
-                    title={product.title}
-                    subtitle={fallbackSummary(product)}
+                    alt={title}
+                    title={title}
+                    subtitle={summary}
                     aspect="none"
                     sizes="(max-width: 640px) 100vw, 400px"
                     className="absolute inset-0 h-full w-full"
@@ -112,17 +128,17 @@ export default async function StudentStorePage() {
                 </Link>
                 <div className="flex flex-1 flex-col gap-2 p-4">
                   <h2 className="font-display text-base font-bold text-neutral-900">
-                    <Link href={productPagePath(product, "store")} className="hover:underline">
-                      {product.title}
+                    <Link href={path} className="hover:underline">
+                      {title}
                     </Link>
                   </h2>
-                  {fallbackSummary(product) ? (
+                  {summary ? (
                     <p className="line-clamp-3 text-sm text-neutral-700">
-                      {fallbackSummary(product)}
+                      {summary}
                     </p>
                   ) : null}
                   <Link
-                    href={productPagePath(product, "store")}
+                    href={path}
                     className="text-sm font-semibold text-[#C00000] underline"
                   >
                     See what is inside
