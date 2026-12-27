@@ -8,6 +8,7 @@ import { loadStore, recordFunnelEvent } from "@/lib/funnel/server";
 import { formatNgn, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
+import { safeSection } from "@/lib/dashboard-errors";
 
 export const metadata: Metadata = { title: "Student Store" };
 export const dynamic = "force-dynamic";
@@ -20,9 +21,13 @@ export const dynamic = "force-dynamic";
  */
 export default async function StudentStorePage() {
   const profile = await requireStudent();
-  await bootstrapRuntimeSecrets();
-  const admin = await createAdminClientAsync();
-  const store = await loadStore({ admin, studentId: profile.id });
+  const loaded = await safeSection("store", "store", profile.id, async () => {
+    await bootstrapRuntimeSecrets();
+    const admin = await createAdminClientAsync();
+    return { admin, store: await loadStore({ admin, studentId: profile.id }) };
+  }, null);
+  if (!loaded) return (<div className="mx-auto max-w-3xl px-4 py-10 text-center"><h1 className="text-xl font-bold">Store is unavailable right now</h1><p className="mt-2 text-sm">Your courses are safe. <Link href="/courses" className="underline">Go to My courses</Link></p></div>);
+  const { admin, store } = loaded;
 
   for (const product of store.products.slice(0, 12)) {
     if (!store.ownedKeys.has(productKey(product))) {

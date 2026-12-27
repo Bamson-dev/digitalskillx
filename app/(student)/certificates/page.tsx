@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { safeSection } from "@/lib/dashboard-errors";
 import Link from "next/link";
 import { Award, Clock, Download } from "lucide-react";
 import { requireStudent } from "@/lib/auth";
@@ -15,7 +16,7 @@ export const metadata: Metadata = { title: "Certificates" };
 
 export default async function CertificatesPage() {
   const profile = await requireStudent();
-  const certificates = await getStudentCertificates(profile.id);
+  const certificates = await safeSection("certificates", "certificates", profile.id, () => getStudentCertificates(profile.id), []);
   const pending = await getStudentPendingCertificates(profile.id).catch(() => []);
 
   let nextStepHref: string | null = null;
