@@ -265,7 +265,7 @@ const VAULT: GrandSlamOffer = {
   steps: ["Pick a funnel or a product.", "Change the pictures, price and contact details.", "Write your ad with the ad copy templates and go live."],
   faqs: [
     { question: "How do I get it?", answer: "It opens in your DigitalSkillX dashboard as soon as your payment goes through." },
-    { question: "What format are the funnels in?", answer: "The funnels are inside your vault lessons, ready to open, change and go live." },
+    { question: "What format are the funnels in?", answer: "They are inside your vault lessons as files and links. Open a lesson, open the files, change the pictures and price, and go live." },
     { question: "Can I pay by bank transfer?", answer: "Yes. Pay by card, bank transfer or USSD at checkout." },
     { question: "Is this a monthly payment?", answer: "No. You pay once." },
   ],

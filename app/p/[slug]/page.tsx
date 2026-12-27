@@ -204,6 +204,11 @@ export default async function ProductOrImportedPage({
   });
 
   const saveNgn = offerSaveNgn(quote.publicPriceNgn, quote.priceNgn);
+  const bonuses =
+    copy.offer.key === "agency" &&
+    ownedKeys.has("course:dd37c19c-2f01-4be2-b7bb-5723b6188cc7")
+      ? copy.bonuses.map((bonus) => ({ ...bonus, detail: "Already in your account." }))
+      : copy.bonuses;
   const buyButton = owned ? (
     <Link
       href="/dashboard"
@@ -323,12 +328,12 @@ export default async function ProductOrImportedPage({
               </p>
             ) : null}
             <OfferItemList items={copy.insideItems} />
-            {copy.bonuses.length ? (
+            {bonuses.length ? (
               <>
                 <h3 className="mt-8 font-display text-xl font-bold text-neutral-950">
                   Bonuses included
                 </h3>
-                <OfferItemList items={copy.bonuses} />
+                <OfferItemList items={bonuses} />
               </>
             ) : null}
             {copy.totalValueNgn ? (
