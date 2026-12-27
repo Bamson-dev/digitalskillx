@@ -22,6 +22,8 @@ import { loadStore } from "@/lib/funnel/server";
 import { productKey, quotePrice } from "@/lib/funnel/core";
 import { TelegramJoinCard } from "@/components/student/telegram-join";
 import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
+import { safeSection } from "@/lib/dashboard-errors";
+import { SectionBoundary } from "@/components/student/section-boundary";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -30,15 +32,15 @@ export default async function StudentDashboardPage() {
   const supabase = createClient();
 
   const [myCourses, certificates, fixedAnnouncements] = await Promise.all([
-    getStudentEnrolledCoursesWithProgress(profile.id),
-    getStudentCertificates(profile.id),
-    fetchVisibleStudentAnnouncements(supabase, 3),
+    safeSection("dashboard", "courses", profile.id, () => getStudentEnrolledCoursesWithProgress(profile.id), []),
+    safeSection("dashboard", "certificates", profile.id, () => getStudentCertificates(profile.id), []),
+    safeSection("dashboard", "announcements", profile.id, () => fetchVisibleStudentAnnouncements(supabase, 3), []),
   ]);
   const enrolledIds = new Set(myCourses.map((row) => row.courseId));
 
-  const catalog = await fetchPublishedCourses<CatalogCourse>(
+  const catalog = await safeSection("dashboard", "catalog", profile.id, () => fetchPublishedCourses<CatalogCourse>(
     "id, title, description, short_description, thumbnail_url, price_ngn, price_usd, instructor_name, created_at, is_coming_soon, category:course_categories(name)",
-  );
+  ), []);
 
   const recommendable = catalog.map((c) => ({
     ...c,
@@ -61,7 +63,7 @@ export default async function StudentDashboardPage() {
       ? (recommendable.find((c) => c.id === seedCourse.id)?.category_name ?? null)
       : null;
 
-  const recommendations = recommendCourses({
+  const recommendations = (() => { try { return recommendCourses({
     catalog: recommendable,
     ownedIds: enrolledIds,
     seed: seedCourse
@@ -73,14 +75,19 @@ export default async function StudentDashboardPage() {
       : null,
     preferContinue: Boolean(continueCourse?.course),
     limit: 3,
-  });
+  }); } catch { return []; } })();
 
   const continueResumePath = continueCourse?.course
-    ? await resumeLessonPath(profile.id, continueCourse.course.id)
+    ? await safeSection("dashboard", "resume", profile.id, () => resumeLessonPath(profile.id, continueCourse.course!.id), null)
     : null;
 
-  const admin=await createAdminClientAsync(); const store=await loadStore({admin,studentId:profile.id}).catch(()=>null); const welcome=store?.products.find(x=>!store.ownedKeys.has(productKey(x))); const welcomeQuote=welcome?quotePrice(welcome,{isStudent:store!.isStudent}):null;
-  const telegramCard = await getDashboardTelegram(myCourses.map((row) => row.courseId));
+  const store = await safeSection("dashboard", "welcome-offer", profile.id, async () => {
+    const admin = await createAdminClientAsync();
+    return loadStore({ admin, studentId: profile.id });
+  }, null);
+  const welcome = store?.products.find((x) => !store.ownedKeys.has(productKey(x)));
+  const welcomeQuote = welcome && store ? (() => { try { return quotePrice(welcome, { isStudent: store.isStudent }); } catch { return null; } })() : null;
+  const telegramCard = await safeSection("dashboard", "telegram", profile.id, () => getDashboardTelegram(myCourses.map((row) => row.courseId)), null);
 
   const activeCourses = myCourses.filter(({ course, pct }) => course && pct < 100);
   const completedCourses = myCourses.filter(({ course, pct }) => course && pct >= 100);
@@ -90,7 +97,7 @@ export default async function StudentDashboardPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       <DashboardCompanionWelcome />
-      {welcome&&welcomeQuote?<WelcomeOfferCard title={welcome.title} contents={welcome.contents.length?welcome.contents:[welcome.shortDescription]} price={welcomeQuote.priceNgn} publicPrice={welcome.publicPriceNgn} href={`/funnel/checkout?product=${productKey(welcome)}&surface=store`} />:null}
+      {welcome&&welcomeQuote?<SectionBoundary name="welcome-offer"><WelcomeOfferCard title={welcome.title} contents={welcome.contents.length?welcome.contents:[welcome.shortDescription]} price={welcomeQuote.priceNgn} publicPrice={welcome.publicPriceNgn} href={`/funnel/checkout?product=${productKey(welcome)}&surface=store`} /></SectionBoundary>:null}
       <header>
         <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl">
           {firstName}, pick up where you left off
@@ -107,9 +114,9 @@ export default async function StudentDashboardPage() {
         <TelegramJoinCard url={telegramCard.url} courseId={telegramCard.courseId} />
       ) : null}
 
-      <StudentFixedAnnouncements announcements={fixedAnnouncements} />
+      <SectionBoundary name="announcements"><StudentFixedAnnouncements announcements={fixedAnnouncements} /></SectionBoundary>
 
-      <DashboardAnnouncements studentId={profile.id} />
+      <SectionBoundary name="dashboard-announcements"><DashboardAnnouncements studentId={profile.id} /></SectionBoundary>
 
       {continueCourse?.course ? (
         <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
@@ -293,7 +300,7 @@ export default async function StudentDashboardPage() {
         </section>
       ) : null}
 
-      <RecommendationRail
+      <SectionBoundary name="recommendations"><RecommendationRail
         title="Recommended next"
         subtitle={
           seedCategory
@@ -301,7 +308,7 @@ export default async function StudentDashboardPage() {
             : "Programs from the catalog you don’t own yet."
         }
         items={recommendations}
-      />
+      /></SectionBoundary>
     </div>
   );
 }

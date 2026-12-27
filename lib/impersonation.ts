@@ -64,3 +64,9 @@ export function closestEmails(target: string, candidates: string[], limit = 5): 
     .slice(0, limit)
     .map((x) => x.c);
 }
+
+/** True when auth user is the admin impersonating exactly this student. */
+export async function isImpersonatingStudent(authUserId: string, studentId: string) {
+  const imp = await readImpersonation();
+  return Boolean(imp && imp.adminId === authUserId && imp.studentId === studentId);
+}

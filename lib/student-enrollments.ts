@@ -4,6 +4,7 @@ import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { syncStudentCourseAccess } from "@/lib/admin-student-onboarding";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { isImpersonatingStudent } from "@/lib/impersonation";
 import { getCourseProgressSummary } from "@/lib/progress";
 import { isMissingColumnError } from "@/lib/schema-guard";
 import {
@@ -48,7 +49,7 @@ async function assertOwnStudentAccess(studentId: string) {
     data: { user },
   } = await supabase.auth.getUser();
   if (user) {
-    if (user.id !== studentId) throw new Error("Forbidden.");
+    if (user.id !== studentId && !(await isImpersonatingStudent(user.id, studentId))) throw new Error("Forbidden.");
     return;
   }
   const payload = await readContinuityPayload(

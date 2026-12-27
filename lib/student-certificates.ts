@@ -6,6 +6,7 @@ import {
 } from "@/lib/admin-student-onboarding";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { isImpersonatingStudent } from "@/lib/impersonation";
 import {
   loadPendingCertificates,
   loadStudentCertificateById,
@@ -25,7 +26,7 @@ async function assertOwnStudentAccess(studentId: string) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Not authenticated.");
-  if (user.id !== studentId) throw new Error("Forbidden.");
+  if (user.id !== studentId && !(await isImpersonatingStudent(user.id, studentId))) throw new Error("Forbidden.");
 }
 
 /**
