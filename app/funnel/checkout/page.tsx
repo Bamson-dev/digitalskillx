@@ -15,6 +15,7 @@ import {
 } from "@/lib/funnel/server";
 import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
+import { readImpersonation } from "@/lib/impersonation";
 
 export const metadata: Metadata = { title: "Checkout" };
 export const dynamic = "force-dynamic";
@@ -36,25 +37,36 @@ export default async function FunnelCheckoutPage({
     data: { user },
   } = await supabase.auth.getUser();
 
+  // Impersonation: price/ownership follow the student, not the admin.
+  const imp = user ? await readImpersonation().catch(() => null) : null;
+  const studentId = imp && imp.adminId === user!.id ? imp.studentId : user?.id ?? null;
   let email = "";
   let fullName = "";
-  if (user) {
+  if (studentId) {
     const { data: profile } = await admin
       .from("profiles")
       .select("email, full_name")
-      .eq("id", user.id)
+      .eq("id", studentId)
       .maybeSingle();
-    email = profile?.email ?? user.email ?? "";
+    email = profile?.email ?? (studentId === user?.id ? user.email ?? "" : "");
     fullName = profile?.full_name ?? "";
   }
 
-  let catalog = await loadFunnelCatalog(admin);
-  const setup = await ensureFunnelSetup(admin, catalog);
-  catalog = setup.catalog;
-  const [ownedKeys, student] = await Promise.all([
-    loadOwnedKeys(admin, user?.id ?? null),
-    isPaidStudent(admin, user?.id ?? null, catalog),
-  ]);
+  let catalog: Awaited<ReturnType<typeof loadFunnelCatalog>>;
+  let setup: Awaited<ReturnType<typeof ensureFunnelSetup>>;
+  let ownedKeys: Set<string>;
+  let student: boolean;
+  try {
+    catalog = await loadFunnelCatalog(admin);
+    setup = await ensureFunnelSetup(admin, catalog).catch(() => ({ map: [], catalog }));
+    catalog = setup.catalog;
+    [ownedKeys, student] = await Promise.all([
+      loadOwnedKeys(admin, studentId).catch(() => new Set<string>()),
+      isPaidStudent(admin, studentId, catalog).catch(() => false),
+    ]);
+  } catch {
+    return (<Shell><h1 className="font-display text-2xl font-bold text-neutral-900">Checkout is unavailable right now</h1><p className="mt-2 text-sm text-neutral-600">Your courses are safe. Try again in a few minutes.</p><Link href="/store" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">Go to the student store</Link></Shell>);
+  }
   const surface = ["store", "lesson", "completion", "email", "bundle"].includes(
     searchParams.surface ?? "",
   )
@@ -83,7 +95,7 @@ export default async function FunnelCheckoutPage({
     const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
     const price = bundlePriceNgn(publicTotal);
     void recordFunnelEvent(admin, {
-      studentId: user?.id ?? null,
+      studentId,
       email: email || null,
       eventType: "shown",
       surface: "bundle",
@@ -115,7 +127,7 @@ export default async function FunnelCheckoutPage({
             mainTitle="Complete collection"
             mainPriceNgn={price}
             bump={null}
-            needsDetails={!user}
+            needsDetails={!studentId}
             initialEmail={email}
             initialName={fullName}
           />
@@ -124,9 +136,12 @@ export default async function FunnelCheckoutPage({
     );
   }
 
-  const [type, id] = String(searchParams.product ?? "").split(":");
+  const rawProduct = decodeURIComponent(String(searchParams.product ?? "")).trim();
+  const [maybeType, ...rest] = rawProduct.split(":");
   const product =
-    type === "course" || type === "digital_product" ? findProduct(catalog, type, id) : null;
+    maybeType === "course" || maybeType === "digital_product"
+      ? findProduct(catalog, maybeType, rest.join(":"))
+      : catalog.find((p) => p.id === rawProduct) ?? null;
   if (!product) {
     return (
       <Shell>
@@ -166,7 +181,7 @@ export default async function FunnelCheckoutPage({
   });
   if (bump) {
     void recordFunnelEvent(admin, {
-      studentId: user?.id ?? null,
+      studentId,
       email: email || null,
       eventType: "shown",
       surface: "bump",
@@ -240,7 +255,7 @@ export default async function FunnelCheckoutPage({
                 }
               : null
           }
-          needsDetails={!user}
+          needsDetails={!studentId}
           initialEmail={email}
           initialName={fullName}
         />

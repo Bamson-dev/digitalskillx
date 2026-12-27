@@ -6,6 +6,8 @@ import {
   reconcileHeldExternalPayments,
 } from "@/lib/paystack-external-refulfill";
 import { secureLog } from "@/lib/secure-log";
+import { createAdminClientAsync } from "@/lib/supabase/admin";
+import { getAutoFixedAccessSummary24h, recordAccessAutoFix } from "@/lib/access-self-heal";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,7 +33,8 @@ export async function GET(request: NextRequest) {
   const forceEmail = request.nextUrl.searchParams.get("forceEmail") === "1";
 
   const result = await backfillRecentAiAppPayments({
-    perPage: 50,
+    perPage: 100,
+    maxScan: 1000,
     limit,
     forceEmail,
   });
@@ -47,6 +50,19 @@ export async function GET(request: NextRequest) {
   }
 
   const newlyFulfilled = result.results.filter((row) => row.ok === true && row.alreadyFulfilled !== true);
+  // Self-healing bookkeeping: record each auto-fix once, email owner per fix.
+  const admin = await createAdminClientAsync();
+  let autoFixed = 0;
+  for (const row of newlyFulfilled) {
+    if (await recordAccessAutoFix(admin, {
+      reference: String(row.reference),
+      productKey: (row.productKey as string) ?? null,
+      courseId: (row.courseId as string) ?? null,
+      studentId: (row.studentId as string) ?? null,
+      buyerEmail: (row.email as string) ?? (row.customerEmail as string) ?? null,
+    })) autoFixed += 1;
+  }
+  const autoFixedSummary = await getAutoFixedAccessSummary24h(admin).catch(() => null);
   const emailRepaired = result.results.filter((row) => row.ok === true);
   const failed = result.results.filter((row) => row.ok !== true);
 
@@ -54,6 +70,8 @@ export async function GET(request: NextRequest) {
     scanned: result.scanned,
     matched: result.matchedAmount,
     newlyFulfilled: newlyFulfilled.length,
+    autoFixed,
+    autoFixedAccess24h: autoFixedSummary?.count ?? null,
     failed: failed.length,
   });
 
@@ -62,6 +80,8 @@ export async function GET(request: NextRequest) {
     scanned: result.scanned,
     matchedAmount: result.matchedAmount,
     newlyFulfilled: newlyFulfilled.length,
+    autoFixed,
+    autoFixedAccess24h: autoFixedSummary?.count ?? null,
     succeeded: emailRepaired.length,
     failed: failed.length,
     results: result.results,

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
+import { readImpersonation } from "@/lib/impersonation";
 import { isValidStudentEmail } from "@/lib/admin-student-onboarding";
 import { bundlePriceNgn, productKey, quotePrice, type FunnelSurface } from "@/lib/funnel/core";
 import {
@@ -56,7 +57,8 @@ export async function POST(request: NextRequest) {
       ? (body.surface as FunnelSurface)
       : "checkout";
 
-    let studentId: string | null = user?.id ?? null;
+    const imp = user ? await readImpersonation().catch(() => null) : null;
+    let studentId: string | null = imp && imp.adminId === user!.id ? imp.studentId : user?.id ?? null;
     let email = "";
     let fullName = "";
     if (studentId) {
@@ -120,11 +122,15 @@ export async function POST(request: NextRequest) {
         items.push({ product: p, surface: "bundle", priceNgn: share });
       });
     } else {
-      const [type, id] = String(body.product ?? "").split(":");
-      if ((type !== "course" && type !== "digital_product") || !id) {
+      const raw = String(body.product ?? "").trim();
+      const [maybeType, ...rest] = raw.split(":");
+      const product =
+        maybeType === "course" || maybeType === "digital_product"
+          ? findProduct(catalog, maybeType, rest.join(":"))
+          : catalog.find((p) => p.id === raw) ?? null;
+      if (!product) {
         return NextResponse.json({ error: "Choose a product to buy." }, { status: 400 });
       }
-      const product = findProduct(catalog, type, id);
       if (!product) {
         return NextResponse.json({ error: "This product is not available." }, { status: 404 });
       }

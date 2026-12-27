@@ -24,6 +24,7 @@ import { TelegramJoinCard } from "@/components/student/telegram-join";
 import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
 import { safeSection } from "@/lib/dashboard-errors";
 import { SectionBoundary } from "@/components/student/section-boundary";
+import { productPagePath } from "@/lib/product-pages";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -97,7 +98,7 @@ export default async function StudentDashboardPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       <DashboardCompanionWelcome />
-      {welcome&&welcomeQuote?<SectionBoundary name="welcome-offer"><WelcomeOfferCard title={welcome.title} contents={welcome.contents.length?welcome.contents:[welcome.shortDescription]} price={welcomeQuote.priceNgn} publicPrice={welcome.publicPriceNgn} href={`/funnel/checkout?product=${productKey(welcome)}&surface=store`} /></SectionBoundary>:null}
+      {welcome&&welcomeQuote?<SectionBoundary name="welcome-offer"><WelcomeOfferCard title={welcome.title} contents={welcome.contents.length?welcome.contents:[welcome.shortDescription]} price={welcomeQuote.priceNgn} publicPrice={welcome.publicPriceNgn} salesHref={productPagePath(welcome,"store")} checkoutHref={`/funnel/checkout?product=${productKey(welcome)}&surface=store`} /></SectionBoundary>:null}
       <header>
         <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl">
           {firstName}, pick up where you left off
