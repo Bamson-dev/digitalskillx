@@ -3,7 +3,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
-import { bundlePriceNgn, productKey, quotePrice } from "@/lib/funnel/core";
+import { bundlePriceNgn, productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -13,7 +13,7 @@ import {
   recordFunnelEvent,
   resolveOffer,
 } from "@/lib/funnel/server";
-import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
 import { readImpersonation } from "@/lib/impersonation";
 

@@ -33,6 +33,7 @@ COPY --from=build --chown=node:node /app/scripts/announcement-resend-2026-11-29.
 COPY --from=build --chown=node:node /app/scripts/certificate-reconcile.mjs ./scripts/certificate-reconcile.mjs
 COPY --from=build --chown=node:node /app/scripts/remove-profit-kit-shell.mjs ./scripts/remove-profit-kit-shell.mjs
 COPY --from=build --chown=node:node /app/scripts/check-all-student-dashboards.mjs ./scripts/check-all-student-dashboards.mjs
+COPY --from=build --chown=node:node /app/scripts/funnel-email-scheduler.mjs ./scripts/funnel-email-scheduler.mjs
 COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/supabase/migrations ./supabase/migrations
 RUN mkdir -p /app/.data/storage && chown -R node:node /app/.data

@@ -4,7 +4,8 @@ import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { completePaidCheckout } from "@/lib/guest-checkout";
 import { currentSessionOffer, ensureUpsellSession } from "@/lib/funnel/upsell";
-import { formatNgn, UpsellActions } from "@/components/funnel/funnel-client";
+import { formatNgn } from "@/lib/funnel/core";
+import { UpsellActions } from "@/components/funnel/funnel-client";
 
 export const metadata: Metadata = { title: "Payment confirmed" };
 export const dynamic = "force-dynamic";

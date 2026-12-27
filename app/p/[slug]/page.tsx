@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { siteUrl } from "@/lib/org";
-import { productKey, quotePrice, type FunnelProduct } from "@/lib/funnel/core";
+import { productKey, quotePrice, type FunnelProduct, formatNgn } from "@/lib/funnel/core";
 import {
   isPaidStudent,
   loadFunnelCatalog,
@@ -26,7 +26,7 @@ import { readImpersonation } from "@/lib/impersonation";
 import { resolveMetaPixelId } from "@/lib/purchase-tracking-payload";
 import { runtimeEnv } from "@/lib/runtime-env";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
-import { formatNgn, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { LaunchCountdown } from "@/components/funnel/funnel-client";
 import { MetaPixelView } from "@/components/product-pages/meta-pixel-view";
 
 export const dynamic = "force-dynamic";
