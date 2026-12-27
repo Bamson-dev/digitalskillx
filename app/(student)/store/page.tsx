@@ -4,7 +4,9 @@ import { requireStudent } from "@/lib/auth";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
-import { loadStore, recordFunnelEvent } from "@/lib/funnel/server";
+import { loadFunnelCatalog, loadStore, recordFunnelEvent } from "@/lib/funnel/server";
+import { logFallback } from "@/lib/funnel/fallback";
+import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { LaunchCountdown } from "@/components/funnel/funnel-client";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
@@ -26,7 +28,12 @@ export default async function StudentStorePage() {
     const admin = await createAdminClientAsync();
     return { admin, store: await loadStore({ admin, studentId: profile.id }) };
   }, null);
-  if (!loaded) return (<div className="mx-auto max-w-3xl px-4 py-10 text-center"><h1 className="text-xl font-bold">Store is unavailable right now</h1><p className="mt-2 text-sm">Your courses are safe. <Link href="/courses" className="underline">Go to My courses</Link></p></div>);
+  if (!loaded) {
+    logFallback("store", new Error("store load failed, plain list fallback"), { studentId: profile.id });
+    const admin = await createAdminClientAsync().catch(() => null);
+    const products = admin ? await loadFunnelCatalog(admin).catch(() => []) : [];
+    return <PlainProductList products={products} heading="Student store" />;
+  }
   const { admin, store } = loaded;
 
   // Precompute each card inside a guard: one bad product row (null title,

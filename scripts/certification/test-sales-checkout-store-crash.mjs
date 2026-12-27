@@ -36,4 +36,11 @@ assert.ok(
   "Dockerfile must copy funnel-email-scheduler.mjs (start.mjs spawns it)",
 );
 
+for (const [file, needle] of [
+  ["app/(student)/store/page.tsx", "PlainProductList"],
+  ["app/p/[slug]/page.tsx", "PlainProductList"],
+  ["app/funnel/checkout/page.tsx", "PlainProductList"],
+  ["lib/funnel/server.ts", "sanitizeProducts"],
+  ["Dockerfile", "post-deploy-check.mjs"],
+]) assert.ok(readFileSync(file, "utf8").includes(needle), `${file} missing ${needle}`);
 console.log("test-sales-checkout-store-crash: PASS");

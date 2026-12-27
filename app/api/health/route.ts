@@ -24,6 +24,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         status: "ok",
+        commit:
+          process.env.SOURCE_COMMIT || process.env.GIT_COMMIT || process.env.COOLIFY_GIT_COMMIT_SHA || null,
         timestamp: new Date().toISOString(),
       },
       { status: 200 },
@@ -42,6 +44,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         status: "ok",
+        commit:
+          process.env.SOURCE_COMMIT || process.env.GIT_COMMIT || process.env.COOLIFY_GIT_COMMIT_SHA || null,
         timestamp: new Date().toISOString(),
       },
       { status: 200 },
