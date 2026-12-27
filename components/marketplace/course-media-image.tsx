@@ -12,6 +12,30 @@ export type CourseMediaAspect = "video" | "hero" | "portrait" | "square" | "none
  * frames on that ratio so object-cover fills edge-to-edge without letterboxing
  * or cropping baked-in headline text.
  */
+/** Hosts allowed by next.config images.remotePatterns. Next Image throws
+ * during render for any other remote host, crashing the whole page, so
+ * unlisted/invalid sources fall back to the placeholder instead. */
+const ALLOWED_IMAGE_HOSTS = new Set([
+  "i.ytimg.com",
+  "img.youtube.com",
+  "supabase.digitalskillx.com",
+  "www.digitalskillx.com",
+]);
+
+export function safeCourseImageSrc(src: string | null | undefined): string | null {
+  const value = String(src ?? "").trim();
+  if (!value) return null;
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    if (ALLOWED_IMAGE_HOSTS.has(url.hostname) || url.hostname.endsWith(".supabase.co")) return value;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 const ASPECT: Record<Exclude<CourseMediaAspect, "none">, string> = {
   video: "aspect-video",
   hero: "aspect-video w-full",
@@ -51,8 +75,9 @@ export function CourseMediaImage({
   unoptimized?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
-  const showImage = Boolean(src) && !failed;
-  const label = title?.trim() || alt.trim() || "Course";
+  const safeSrc = safeCourseImageSrc(src);
+  const showImage = Boolean(safeSrc) && !failed;
+  const label = String(title ?? "").trim() || String(alt ?? "").trim() || "Course";
 
   return (
     <div
@@ -65,7 +90,7 @@ export function CourseMediaImage({
     >
       {showImage ? (
         <Image
-          src={src!}
+          src={safeSrc!}
           alt={alt || label}
           fill
           priority={priority}
