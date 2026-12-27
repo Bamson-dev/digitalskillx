@@ -38,7 +38,10 @@ export async function DashboardAnnouncements({ studentId }: { studentId: string 
                 </time>
               </div>
               {item.message ? (
-                <p className="mt-2 text-sm leading-relaxed text-neutral-600">{item.message}</p>
+                <p className="mt-2 text-sm leading-relaxed text-neutral-600">{item.message.replace(/https?:\/\/[^\s]+/g, "").replace(/Watch it here:?\s*$/i, "").trim()}</p>
+              ) : null}
+              {item.message?.match(/https?:\/\/[^\s]+/) ? (
+                <span className="mt-3 inline-flex h-10 items-center rounded-lg bg-neutral-900 px-4 text-sm font-bold text-white">Watch the lesson</span>
               ) : null}
               {item.link_url ? (
                 <p className="mt-3 text-sm font-semibold text-brand">View details →</p>

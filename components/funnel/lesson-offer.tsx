@@ -1,5 +1,5 @@
 import { createAdminClientAsync } from "@/lib/supabase/admin";
-import { lessonTopicTag } from "@/lib/funnel/core";
+import { lessonTopicTag, productKey } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -9,8 +9,9 @@ import {
   recordFunnelEvent,
   resolveOffer,
 } from "@/lib/funnel/server";
-import { LessonOfferCard } from "@/components/funnel/funnel-client";
+import { LessonGrandSlamCard } from "@/components/funnel/lesson-offer-card";
 import { productPagePath } from "@/lib/product-pages";
+import { grandSlamOffer } from "@/lib/grand-slam-offers";
 
 /**
  * Slim lesson offer below the video. Max one per lesson, tagged by the
@@ -66,11 +67,12 @@ export async function LessonOffer({
       target: { type: offer.product.type, id: offer.product.id, title: offer.product.title },
     });
     return (
-      <LessonOfferCard
-        title={offer.product.title}
+      <LessonGrandSlamCard
+        offer={grandSlamOffer({ product: offer.product })}
         priceNgn={offer.quote.priceNgn}
         publicPriceNgn={offer.quote.publicPriceNgn}
-        href={productPagePath(offer.product, "lesson")}
+        detailsHref={productPagePath(offer.product, "lesson")}
+        checkoutHref={`/funnel/checkout?product=${productKey(offer.product)}&surface=lesson`}
         targetType={offer.product.type}
         targetId={offer.product.id}
         sourceType={source.type}

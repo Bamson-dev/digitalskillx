@@ -10,7 +10,8 @@
  * em dash, no emoji, no "not this, but that" framing in generated copy.
  * A guarantee is shown only when it already exists word for word in
  * the product data (sales page offer/section, or a guarantee sentence
- * in the description) and it is printed verbatim.
+ * in the description), or in the structured Grand Slam offer data in
+ * lib/grand-slam-offers.ts, and it is printed verbatim.
  */
 import {
   cleanCopy,
@@ -19,6 +20,14 @@ import {
   type FunnelProduct,
   type PriceQuote,
 } from "@/lib/funnel/core";
+import {
+  grandSlamOffer,
+  type GrandSlamOffer,
+  type OfferItem,
+} from "@/lib/grand-slam-offers";
+
+export { GRAND_SLAM_COPY_GAPS, grandSlamOffer } from "@/lib/grand-slam-offers";
+export type { GrandSlamOffer, OfferItem } from "@/lib/grand-slam-offers";
 
 // ── Slug ─────────────────────────────────────────────────────────────
 
@@ -179,10 +188,17 @@ export type ProductPageCopy = {
   sub: string | null;
   problem: string[];
   inside: string[];
+  insideItems: OfferItem[];
+  bonuses: OfferItem[];
+  totalValueNgn: number | null;
+  outcomeBullets: string[];
   insideCountLabel: string | null;
   whoFor: string[];
+  whoNotFor: string[];
   guarantee: string | null;
+  guaranteeTitle: string | null;
   faqs: Array<{ question: string; answer: string }>;
+  offer: GrandSlamOffer;
 };
 
 export function buildProductPageCopy(args: {
@@ -193,10 +209,17 @@ export function buildProductPageCopy(args: {
 }): ProductPageCopy {
   const { product, quote } = args;
   const title = cleanDisplayCopy(product.title) || "DigitalSkillX product";
-  const inside = dedupe([...product.learningOutcomes, ...product.contents]).slice(0, 24);
-  const guarantee = args.guarantee?.trim() ? args.guarantee.trim() : null;
+  const extractedGuarantee = args.guarantee?.trim() ? args.guarantee.trim() : null;
+  const offer = grandSlamOffer({ product, guarantee: extractedGuarantee });
+  const knownOffer = offer.key !== "generic";
+  const inside = knownOffer
+    ? offer.inside.map((item) => item.name)
+    : dedupe([...product.learningOutcomes, ...product.contents]).slice(0, 24);
+  // Supplied or live guarantee wording wins for known products.
+  const guarantee = offer.guarantee ?? extractedGuarantee;
 
   const sub =
+    offer.resultLine ??
     fallbackSummary(product) ??
     (inside.length
       ? `Inside: ${inside.slice(0, 3).join(", ")}.`
@@ -205,7 +228,7 @@ export function buildProductPageCopy(args: {
   // Problem section: the product description as written, cleaned of
   // dashes and emoji. When the guarantee sentence came from the
   // description it is shown once, in the guarantee block.
-  let problem = paragraphs(product.description);
+  let problem = offer.problem?.length ? offer.problem : paragraphs(product.description);
   if (guarantee && product.description.includes(guarantee)) {
     problem = paragraphs(product.description.replace(guarantee, " "));
   }
@@ -228,8 +251,9 @@ export function buildProductPageCopy(args: {
         : `${lessonCount} lessons`
       : null;
 
-  const whoFor: string[] = [];
+  const whoFor: string[] = [...offer.whoFor];
   for (const outcome of dedupe(product.learningOutcomes).slice(0, 4)) {
+    if (knownOffer && offer.whoFor.length) break;
     whoFor.push(`You want this result: ${outcome.replace(/[.\s]+$/, "")}.`);
   }
   if (product.categoryName) {
@@ -243,6 +267,7 @@ export function buildProductPageCopy(args: {
   }
 
   const faqs: ProductPageCopy["faqs"] = [
+    ...offer.faqs,
     {
       question: `How do I get ${title} after I pay?`,
       answer:
@@ -276,7 +301,7 @@ export function buildProductPageCopy(args: {
         : `The full list is on this page under "What is inside", starting with ${inside[0]}.`,
     });
   }
-  if (guarantee) {
+  if (guarantee && !offer.faqs.some((f) => /guarantee|no sales/i.test(f.question))) {
     faqs.push({
       question: "Is there a guarantee?",
       answer: guarantee,
@@ -284,14 +309,21 @@ export function buildProductPageCopy(args: {
   }
 
   return {
-    headline: title,
-    sub: sub && sub.toLowerCase() !== title.toLowerCase() ? sub : null,
+    headline: offer.headline,
+    sub: sub && sub.toLowerCase() !== offer.headline.toLowerCase() ? sub : null,
     problem: problem.slice(0, 6),
     inside,
+    insideItems: offer.inside,
+    bonuses: offer.bonuses,
+    totalValueNgn: offer.totalValueNgn,
+    outcomeBullets: offer.outcomeBullets,
     insideCountLabel,
-    whoFor: dedupe(whoFor).slice(0, 6),
+    whoFor: offer.whoFor.length ? offer.whoFor : dedupe(whoFor).slice(0, 6),
+    whoNotFor: offer.whoNotFor,
     guarantee,
+    guaranteeTitle: offer.guaranteeTitle,
     faqs,
+    offer,
   };
 }
 

@@ -137,12 +137,7 @@ export default async function StudentStorePage() {
                       {summary}
                     </p>
                   ) : null}
-                  <Link
-                    href={path}
-                    className="text-sm font-semibold text-[#C00000] underline"
-                  >
-                    See what is inside
-                  </Link>
+
                   {quote.isLaunchPrice && quote.launchEndsAt && !owned ? (
                     <p className="text-sm font-semibold text-[#C00000]">
                       <LaunchCountdown endsAt={quote.launchEndsAt} />
@@ -170,12 +165,10 @@ export default async function StudentStorePage() {
                         Owned
                       </span>
                     ) : (
-                      <Link
-                        href={`/funnel/checkout?product=${product.type}:${product.id}&surface=store`}
-                        className="inline-flex h-10 items-center rounded-lg bg-[#C00000] px-4 text-sm font-bold text-white hover:bg-[#a30000]"
-                      >
-                        Buy
-                      </Link>
+                      <span className="flex flex-col items-end gap-1">
+                        <Link href={path} className="inline-flex h-10 items-center rounded-lg bg-[#C00000] px-4 text-sm font-bold text-white hover:bg-[#a30000]">See everything inside</Link>
+                        <Link href={`/funnel/checkout?product=${product.type}:${product.id}&surface=store`} className="text-sm font-semibold underline">Get it now</Link>
+                      </span>
                     )}
                   </div>
                 </div>

@@ -93,6 +93,7 @@ await test("public pays public, student pays student price from lib/funnel", () 
 
 await test("copy uses true facts, clean rules, no invented claims", () => {
   const p = product({
+    title: "Facebook Ads Basics",
     description: "Ads are hard — really hard 🔥.\n\nThis course shows the setup.",
   });
   const copy = buildProductPageCopy({
@@ -128,7 +129,7 @@ await test("guarantee only verbatim from data, shown once", () => {
     verbatim,
   );
   assert.equal(extractGuarantee({ description: "Great course. Join today." }), null);
-  const p = product({ description: `Great course. ${verbatim}` });
+  const p = product({ title: "Facebook Ads Basics", description: `Great course. ${verbatim}` });
   const copy = buildProductPageCopy({
     product: p,
     quote: quotePrice(p, { isStudent: true }),

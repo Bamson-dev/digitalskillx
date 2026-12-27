@@ -231,18 +231,25 @@ export async function isPaidStudent(
     .limit(1)
     .maybeSingle();
   if (tx) return true;
-  const paidCourseIds = new Set(
-    (catalog ?? (await loadFunnelCatalog(admin)))
-      .filter((p) => p.type === "course")
-      .map((p) => p.id),
-  );
-  if (!paidCourseIds.size) return false;
   const { data: enrollments } = await admin
     .from("enrollments")
     .select("course_id")
     .eq("student_id", studentId)
     .limit(2000);
-  return (enrollments ?? []).some((r: { course_id: string }) => paidCourseIds.has(r.course_id));
+  const enrolledIds: string[] = [...new Set(((enrollments ?? []) as Array<{course_id:string}>).map((r) => String((r as {course_id:string}).course_id)))];
+  if (!enrolledIds.length) return false;
+  // Enrolment in any priced course counts, even when that course is not
+  // in the published funnel catalog (private-link/backend grants, Draft
+  // Profit Kit). Catalog-only matching priced real students as public.
+  const { data: priced } = await admin
+    .from("courses")
+    .select("id")
+    .in("id", enrolledIds)
+    .gt("price_ngn", 0)
+    .limit(1);
+  if ((priced ?? []).length) return true;
+  const paidCourseIds = new Set((catalog ?? []).filter((p) => p.type === "course").map((p) => p.id));
+  return enrolledIds.some((id) => paidCourseIds.has(id));
 }
 
 export async function findStudentByEmail(

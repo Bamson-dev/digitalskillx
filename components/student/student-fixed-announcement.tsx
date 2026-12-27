@@ -86,9 +86,10 @@ export function StudentFixedAnnouncement({
           <h2 className="mt-1 font-display text-lg font-bold leading-snug sm:text-xl">
             {announcement.title}
           </h2>
-          <p className="mt-2 text-sm leading-relaxed opacity-90 whitespace-pre-wrap">
-            {announcement.message}
-          </p>
+          {(() => { const m = announcement.message ?? ""; const url = m.match(/https?:\/\/[^\s]+/)?.[0]; const text = m.replace(/https?:\/\/[^\s]+/g, "").replace(/Watch it here:?\s*$/i, "").trim(); return (<>
+            {text ? <p className="mt-2 text-sm leading-relaxed opacity-90 whitespace-pre-wrap">{text}</p> : null}
+            {url ? <a href={url} className="mt-3 inline-flex h-10 items-center rounded-lg bg-neutral-900 px-4 text-sm font-bold text-white">Watch the lesson</a> : null}
+          </>); })()}
         </div>
       </div>
       <button

@@ -19,7 +19,10 @@ import {
   fallbackSummary,
   findProductBySlug,
   productSlug,
+  type OfferItem,
 } from "@/lib/product-pages";
+import { offerSaveNgn } from "@/lib/grand-slam-offers";
+import { readImpersonation } from "@/lib/impersonation";
 import { resolveMetaPixelId } from "@/lib/purchase-tracking-payload";
 import { runtimeEnv } from "@/lib/runtime-env";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
@@ -173,9 +176,11 @@ export default async function ProductOrImportedPage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  const imp = user ? await readImpersonation().catch(() => null) : null;
+  const studentId = imp && imp.adminId === user!.id ? imp.studentId : user?.id ?? null;
   const [ownedKeys, student, guarantee] = await Promise.all([
-    loadOwnedKeys(admin, user?.id ?? null),
-    isPaidStudent(admin, user?.id ?? null, catalog),
+    loadOwnedKeys(admin, studentId),
+    isPaidStudent(admin, studentId, catalog),
     loadGuarantee(product),
   ]);
   const owned = ownedKeys.has(productKey(product));
@@ -198,19 +203,25 @@ export default async function ProductOrImportedPage({
     target: { type: product.type, id: product.id, title: product.title },
   });
 
+  const saveNgn = offerSaveNgn(quote.publicPriceNgn, quote.priceNgn);
+  const bonuses =
+    copy.offer.key === "agency" &&
+    ownedKeys.has("course:dd37c19c-2f01-4be2-b7bb-5723b6188cc7")
+      ? copy.bonuses.map((bonus) => ({ ...bonus, detail: "Already in your account." }))
+      : copy.bonuses;
   const buyButton = owned ? (
     <Link
       href="/dashboard"
-      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#14532D] px-6 text-base font-bold text-white hover:bg-[#0f4023] sm:w-auto"
+      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-neutral-950 px-6 text-base font-bold text-white hover:bg-neutral-800 sm:w-auto"
     >
       You own this. Go to your dashboard
     </Link>
   ) : (
     <Link
       href={checkoutHref}
-      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] px-6 text-base font-bold text-white hover:bg-[#a30000] sm:w-auto"
+      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-neutral-950 px-6 text-base font-bold text-white hover:bg-neutral-800 sm:w-auto"
     >
-      Get instant access for {formatNgn(quote.priceNgn)}
+      Get it now
     </Link>
   );
 
@@ -234,6 +245,13 @@ export default async function ProductOrImportedPage({
         {copy.sub ? (
           <p className="mt-3 text-base leading-7 text-neutral-800">{copy.sub}</p>
         ) : null}
+        {copy.outcomeBullets.length ? (
+          <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
+            {copy.outcomeBullets.slice(0, 4).map((bullet) => (
+              <li key={bullet}>{bullet}</li>
+            ))}
+          </ul>
+        ) : null}
 
         <div className="relative mt-6 overflow-hidden rounded-xl border border-neutral-200">
           <CourseMediaImage
@@ -250,26 +268,27 @@ export default async function ProductOrImportedPage({
 
         <section aria-label="Price" className="mt-6 rounded-xl border border-neutral-200 bg-neutral-50 p-5">
           {quote.priceNgn < quote.publicPriceNgn ? (
-            <p className="text-base text-neutral-800">
+            <p className="text-base leading-7 text-neutral-800">
               Public price{" "}
               <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>. Your{" "}
               {quote.isLaunchPrice ? "launch" : "student"} price is{" "}
               <span className="text-2xl font-bold text-[#C00000]">
                 {formatNgn(quote.priceNgn)}
               </span>
-              .
+              . You save{" "}
+              <span className="font-bold text-[#C00000]">{formatNgn(saveNgn)}</span>.
             </p>
           ) : (
-            <p className="text-base text-neutral-800">
+            <p className="text-base leading-7 text-neutral-800">
               Price{" "}
-              <span className="text-2xl font-bold text-neutral-950">
+              <span className="text-2xl font-bold text-[#C00000]">
                 {formatNgn(quote.publicPriceNgn)}
               </span>
               . One payment. Pay by card, bank transfer or USSD.
             </p>
           )}
           {quote.isLaunchPrice && quote.launchEndsAt && !owned ? (
-            <p className="mt-2 text-sm font-semibold text-[#C00000]">
+            <p className="mt-2 text-sm font-semibold text-neutral-800">
               <LaunchCountdown endsAt={quote.launchEndsAt} />
             </p>
           ) : null}
@@ -277,7 +296,7 @@ export default async function ProductOrImportedPage({
           {!student && !owned ? (
             <p className="mt-3 text-sm leading-6 text-neutral-700">
               Already a student who has bought before?{" "}
-              <Link href="/login" className="font-semibold text-[#C00000] underline">
+              <Link href="/login" className="font-semibold text-neutral-950 underline">
                 Log in
               </Link>{" "}
               and your student price, 40% below the public price, shows here automatically.
@@ -287,9 +306,7 @@ export default async function ProductOrImportedPage({
 
         {copy.problem.length ? (
           <section aria-label="About this product" className="mt-10">
-            <h2 className="font-display text-2xl font-bold text-neutral-950">
-              Read this first
-            </h2>
+            <h2 className="font-display text-2xl font-bold text-neutral-950">The problem</h2>
             {copy.problem.map((paragraph) => (
               <p key={paragraph.slice(0, 60)} className="mt-3 text-base leading-7 text-neutral-800">
                 {paragraph}
@@ -298,6 +315,8 @@ export default async function ProductOrImportedPage({
           </section>
         ) : null}
 
+        {copy.offer.why ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">Why it keeps happening</h2><p className="mt-3 text-base leading-7 text-neutral-800">{copy.offer.why}</p></section>) : null}
+        {copy.offer.solution ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">The solution</h2><p className="mt-3 text-base leading-7 text-neutral-800">{copy.offer.solution}</p></section>) : null}
         {copy.inside.length ? (
           <section aria-label="What is inside" className="mt-10">
             <h2 className="font-display text-2xl font-bold text-neutral-950">
@@ -308,14 +327,33 @@ export default async function ProductOrImportedPage({
                 {copy.insideCountLabel}
               </p>
             ) : null}
-            <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
-              {copy.inside.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
+            <OfferItemList items={copy.insideItems} />
+            {bonuses.length ? (
+              <>
+                <h3 className="mt-8 font-display text-xl font-bold text-neutral-950">
+                  Bonuses included
+                </h3>
+                <OfferItemList items={bonuses} />
+              </>
+            ) : null}
+            {copy.totalValueNgn ? (
+              <p className="mt-6 border-t border-neutral-200 pt-4 text-base text-neutral-800">
+                Total value{" "}
+                <span className="font-bold text-neutral-950">
+                  {formatNgn(copy.totalValueNgn)}
+                </span>
+                . Your price is{" "}
+                <span className="text-xl font-bold text-[#C00000]">
+                  {formatNgn(quote.priceNgn)}
+                </span>
+                .
+              </p>
+            ) : null}
           </section>
         ) : null}
 
+        <div className="mt-6">{buyButton}</div>
+        {copy.offer.steps?.length ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">How to use it</h2><ol className="mt-4 list-decimal space-y-2 pl-5 text-base leading-7 text-neutral-800">{copy.offer.steps.map((x)=><li key={x}>{x}</li>)}</ol></section>) : null}
         {copy.whoFor.length ? (
           <section aria-label="Who this is for" className="mt-10">
             <h2 className="font-display text-2xl font-bold text-neutral-950">
@@ -329,12 +367,27 @@ export default async function ProductOrImportedPage({
           </section>
         ) : null}
 
+        {copy.whoNotFor.length ? (
+          <section aria-label="Who this is not for" className="mt-10">
+            <h2 className="font-display text-2xl font-bold text-neutral-950">
+              This is not for you if
+            </h2>
+            <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
+              {copy.whoNotFor.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {copy.guarantee ? (
           <section
             aria-label="Guarantee"
             className="mt-10 rounded-xl border border-neutral-300 bg-white p-5"
           >
-            <h2 className="font-display text-xl font-bold text-neutral-950">Guarantee</h2>
+            <h2 className="font-display text-xl font-bold text-neutral-950">
+              {copy.guaranteeTitle ?? "Guarantee"}
+            </h2>
             <p className="mt-2 text-base leading-7 text-neutral-800">{copy.guarantee}</p>
           </section>
         ) : null}
@@ -356,8 +409,8 @@ export default async function ProductOrImportedPage({
         </section>
 
         <section aria-label="Buy" className="mt-10 rounded-xl border border-neutral-200 bg-neutral-50 p-5">
-          <p className="text-base text-neutral-800">
-            {copy.headline}:{" "}
+          <p className="text-base leading-7 text-neutral-800">
+            {product.title}:{" "}
             <span className="text-xl font-bold text-[#C00000]">
               {formatNgn(quote.priceNgn)}
             </span>
@@ -365,17 +418,47 @@ export default async function ProductOrImportedPage({
               <>
                 {" "}
                 <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>
+                {". You save "}
+                <span className="font-bold text-[#C00000]">{formatNgn(saveNgn)}</span>
               </>
             ) : null}
           </p>
           <div className="mt-4">{buyButton}</div>
+          {copy.offer.ps ? <p className="mt-4 text-base leading-7 text-neutral-800"><strong>P.S.</strong> {copy.offer.ps}</p> : null}
           <p className="mt-3 text-sm leading-6 text-neutral-700">
-            Payment is confirmed first, then access is added to your dashboard. You also get
-            your login details by email.
+            One payment. Yours forever. Opens in your dashboard the moment you pay.
           </p>
         </section>
       </div>
     </main>
+  );
+}
+
+function OfferItemList({ items }: { items: OfferItem[] }) {
+  return (
+    <ul className="mt-4 space-y-3 text-left">
+      {items.map((item) => (
+        <li
+          key={item.name}
+          className="flex flex-col gap-1 border-b border-neutral-100 pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+        >
+          <span className="text-base leading-7 text-neutral-800">
+            <span className="font-semibold text-neutral-950">{item.name}</span>
+            {item.detail ? <span className="block text-sm leading-6">{item.detail}</span> : null}
+          </span>
+          {item.valueNgn || item.valueLabel ? (
+            <span className="shrink-0 text-sm font-semibold text-neutral-800">
+              {item.valueNgn ? (
+                <span className={item.valueLabel ? "line-through" : undefined}>
+                  {formatNgn(item.valueNgn)}
+                </span>
+              ) : null}
+              {item.valueLabel ? <span> {item.valueLabel}</span> : null}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 
