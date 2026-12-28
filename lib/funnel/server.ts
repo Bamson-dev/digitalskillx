@@ -830,9 +830,7 @@ export async function loadStore(args: {
     }
   }
   const products = orderStoreProducts({ catalog, ownedKeys, bestMatchKeys });
-  // Bundle counts sellable products only; zero-price ("Free") courses
-  // are excluded even if one reaches the catalog.
-  const unowned = products.filter((p) => !ownedKeys.has(productKey(p)));
+  const unowned = catalog.filter((p) => !ownedKeys.has(productKey(p)));
   const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
   return {
     products,
