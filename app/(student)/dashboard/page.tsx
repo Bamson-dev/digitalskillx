@@ -26,6 +26,7 @@ import { getDashboardTelegram } from "@/lib/telegram-visibility-server";
 import { safeSection } from "@/lib/dashboard-errors";
 import { SectionBoundary } from "@/components/student/section-boundary";
 import { productPagePath } from "@/lib/product-pages";
+import { freeCourseLabel } from "@/lib/free-course";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -223,6 +224,11 @@ export default async function StudentDashboardPage() {
                     <div className="flex flex-1 flex-col p-4">
                       <p className="line-clamp-2 min-h-[2.5rem] font-display text-[15px] font-semibold text-neutral-900">
                         {course.title}
+                        {freeCourseLabel(course) ? (
+                          <span className="ml-2 inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 align-middle text-[11px] font-bold text-green-900">
+                            {freeCourseLabel(course)}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="mt-1 text-xs text-neutral-500">
                         {pct}% complete

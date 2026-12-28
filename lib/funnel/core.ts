@@ -10,7 +10,12 @@
  *   72 hours after launch, then the normal 40% student price.
  * - Discounts never stack past 50%. The public only ever sees and pays
  *   the public price.
+ * - Zero-price ("Free") courses are never sold here: excluded from the
+ *   store, every offer slot, the bundle and student/launch pricing
+ *   (see lib/free-course.ts). They stay published for enrolled students.
  */
+
+import { filterSellableProducts, isSellableProduct } from "@/lib/free-course";
 
 export type FunnelProductType = "course" | "digital_product";
 export type FunnelSlot = "bump" | "upsell" | "downsell" | "lesson" | "completion";
@@ -157,8 +162,10 @@ export function bundlePriceNgn(unownedPublicTotalNgn: number): number {
 
 /** Bundle: 50% of discountable public total plus fixed-price items at full fixed price. */
 export function bundlePriceForProducts(products: Array<Pick<FunnelProduct,"publicPriceNgn"|"fixedPriceNgn">>): number {
-  const fixed = products.filter(p=>p.fixedPriceNgn).reduce((s,p)=>s+Math.round(p.fixedPriceNgn!),0);
-  const rest = products.filter(p=>!p.fixedPriceNgn).reduce((s,p)=>s+p.publicPriceNgn,0);
+  // Zero-price ("Free") products are never part of the bundle.
+  const sellable = filterSellableProducts(products);
+  const fixed = sellable.filter(p=>p.fixedPriceNgn).reduce((s,p)=>s+Math.round(p.fixedPriceNgn!),0);
+  const rest = sellable.filter(p=>!p.fixedPriceNgn).reduce((s,p)=>s+p.publicPriceNgn,0);
   return fixed + (rest>0 ? bundlePriceNgn(rest) : 0);
 }
 
@@ -256,7 +263,7 @@ export function rankCandidates(
   };
 
   return catalog
-    .filter((c) => productKey(c) !== productKey(source) && c.publicPriceNgn > 0)
+    .filter((c) => productKey(c) !== productKey(source) && isSellableProduct(c))
     .map((c) => ({ c, s: score(c) }))
     .sort((a, b) => {
       if (b.s !== a.s) return b.s - a.s;
@@ -327,7 +334,7 @@ export function autoMapForProduct(
     const match = catalog.find(
       (c) =>
         productKey(c) !== productKey(source) &&
-        c.publicPriceNgn > 0 &&
+        isSellableProduct(c) &&
         lessonTopicTag(`${c.title} ${c.categoryName ?? ""}`) === topic,
     );
     if (match && lessonDefault && productKey(match) !== productKey(lessonDefault)) {
@@ -369,7 +376,7 @@ export function resolveOfferTarget(args: {
     const mapped = catalog.find((c) => productKey(c) === args.mappedTargetKey);
     if (
       mapped &&
-      mapped.publicPriceNgn > 0 &&
+      isSellableProduct(mapped) &&
       !ownedKeys.has(args.mappedTargetKey) &&
       !exclude.has(args.mappedTargetKey)
     ) {
@@ -398,7 +405,9 @@ export function orderStoreProducts(args: {
     if (args.bestMatchKeys.has(productKey(p)) && !args.ownedKeys.has(productKey(p))) return 1;
     return 2;
   };
-  return [...args.catalog].sort((a, b) => {
+  // Zero-price ("Free") courses never appear in the student store,
+  // even if one reaches this catalog; enrolled access is unaffected.
+  return filterSellableProducts(args.catalog).sort((a, b) => {
     const ga = group(a);
     const gb = group(b);
     if (ga !== gb) return ga - gb;

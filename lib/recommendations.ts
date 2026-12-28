@@ -1,4 +1,5 @@
 import { filterStorefrontCourses } from "@/lib/storefront-visibility";
+import { isZeroPriceCourse } from "@/lib/free-course";
 
 /**
  * Only emit a reason when real product data supports it.
@@ -59,7 +60,12 @@ export function recommendCourses(params: {
   const seedCategory = params.seed?.category_name?.trim().toLowerCase() ?? "";
 
   const pool = filterStorefrontCourses(params.catalog).filter(
-    (c) => c.id !== seedId && !owned.has(c.id) && !c.is_coming_soon,
+    (c) =>
+      c.id !== seedId &&
+      !owned.has(c.id) &&
+      !c.is_coming_soon &&
+      // Zero-price ("Free") courses are never pushed as offers.
+      !(c.price_ngn !== undefined && isZeroPriceCourse(c)),
   );
 
   const scored = pool.map((course) => {
