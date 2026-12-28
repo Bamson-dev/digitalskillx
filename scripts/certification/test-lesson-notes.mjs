@@ -148,7 +148,7 @@ await test("text lesson HTML: raw Drive URL and Drive anchor become buttons, no 
   );
   assert.ok(html.includes("Download: Ad Copy Swipe File"), html);
   assert.ok(html.includes("Download: Landing Page Copy Doc"), html);
-  assert.ok(html.includes("uc?export=download&id=FileA"), html);
+  assert.ok(html.includes("uc?export=download&amp;id=FileA"), html);
   assert.ok(html.includes("export?format=pdf"), html);
   // No raw Drive/Docs URL is visible as text (hrefs may carry the id).
   const visibleText = html.replace(/<[^>]+>/g, " ");
