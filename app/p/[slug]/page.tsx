@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { siteUrl } from "@/lib/org";
-import { productKey, quotePrice, type FunnelProduct } from "@/lib/funnel/core";
+import { productKey, quotePrice, type FunnelProduct, formatNgn } from "@/lib/funnel/core";
 import {
   isPaidStudent,
   loadFunnelCatalog,
@@ -26,8 +26,10 @@ import { readImpersonation } from "@/lib/impersonation";
 import { resolveMetaPixelId } from "@/lib/purchase-tracking-payload";
 import { runtimeEnv } from "@/lib/runtime-env";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
-import { formatNgn, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { LaunchCountdown } from "@/components/funnel/funnel-client";
 import { MetaPixelView } from "@/components/product-pages/meta-pixel-view";
+import { logFallback } from "@/lib/funnel/fallback";
+import { PlainProductList } from "@/components/funnel/plain-product-list";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -143,7 +145,7 @@ export async function generateMetadata({
   };
 }
 
-export default async function ProductOrImportedPage({
+async function ProductOrImportedPageInner({
   params,
   searchParams,
 }: {
@@ -267,7 +269,13 @@ export default async function ProductOrImportedPage({
         </div>
 
         <section aria-label="Price" className="mt-6 rounded-xl border border-neutral-200 bg-neutral-50 p-5">
-          {quote.priceNgn < quote.publicPriceNgn ? (
+          {product.fixedPriceNgn ? (
+            <div>
+              <p className="text-[15px] text-neutral-500">Worth {formatNgn(product.worthNgn ?? 19999)}</p>
+              <p className="text-2xl font-bold text-[#C00000]">{formatNgn(4999)}</p>
+              <p className="text-sm text-neutral-800">One payment. Yours forever.</p>
+            </div>
+          ) : quote.priceNgn < quote.publicPriceNgn ? (
             <p className="text-base leading-7 text-neutral-800">
               Public price{" "}
               <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>. Your{" "}
@@ -468,4 +476,27 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+export default async function ProductOrImportedPage(props: {
+  params: { slug: string };
+  searchParams: { surface?: string };
+}) {
+  try {
+    return await ProductOrImportedPageInner(props);
+  } catch (error) {
+    if ((error as { digest?: string })?.digest?.startsWith("NEXT_NOT_FOUND")) throw error;
+    logFallback("p/[slug]", error, { slug: props.params.slug });
+    const admin = await createAdminClientAsync().catch(() => null);
+    const catalog = admin ? await loadFunnelCatalog(admin).catch(() => [] as FunnelProduct[]) : [];
+    const product = findProductBySlug(catalog, props.params.slug);
+    return (
+      <PlainProductList
+        products={product ? [product] : catalog}
+        heading={product ? product.title : "Courses and products"}
+        buttonLabel="Get it now"
+        hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`}
+      />
+    );
+  }
 }

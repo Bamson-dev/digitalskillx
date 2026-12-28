@@ -1,5 +1,7 @@
 import "server-only";
 import type { DbClient } from "@/lib/db/client";
+import { sanitizeProducts } from "@/lib/funnel/fallback";
+import { realPriceFor } from "@/lib/real-prices";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { nairaToKobo } from "@/lib/currency";
 import { siteUrl } from "@/lib/org";
@@ -15,7 +17,7 @@ import { isGenericImportModuleTitle, isUnusableLessonTitle } from "@/lib/lesson-
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
 import {
   autoMapForProduct,
-  bundlePriceNgn,
+  bundlePriceForProducts,
   emailGapOk,
   isLaunchLive,
   launchEndsAt,
@@ -224,6 +226,7 @@ export async function loadFunnelCatalog(
         if (l.title && !isUnusableLessonTitle(String(l.title))) contents.push(String(l.title));
       }
     }
+    const real = realPriceFor({ id: c.id, title: String(c.title ?? "") });
     products.push({
       type: "course",
       id: c.id,
@@ -231,7 +234,9 @@ export async function loadFunnelCatalog(
       description: c.description ?? "",
       shortDescription: c.short_description ?? "",
       imageUrl: c.thumbnail_url ?? null,
-      publicPriceNgn: Number(c.price_ngn) || 0,
+      publicPriceNgn: real?.publicPriceNgn ?? (Number(c.price_ngn) || 0),
+      fixedPriceNgn: real?.fixedPriceNgn,
+      worthNgn: real?.worthNgn,
       createdAt: c.created_at ?? null,
       categoryName: c.category?.name ?? null,
       tags: Array.isArray(c.tags) ? c.tags.map(String) : [],
@@ -248,6 +253,7 @@ export async function loadFunnelCatalog(
     });
   }
   for (const d of (digitals ?? []) as Array<Record<string, any>>) {
+    const realD = realPriceFor({ id: d.id, title: String(d.title ?? "") });
     products.push({
       type: "digital_product",
       id: d.id,
@@ -255,7 +261,9 @@ export async function loadFunnelCatalog(
       description: d.description ?? "",
       shortDescription: "",
       imageUrl: null,
-      publicPriceNgn: Number(d.price_ngn) || 0,
+      publicPriceNgn: realD?.publicPriceNgn ?? (Number(d.price_ngn) || 0),
+      fixedPriceNgn: realD?.fixedPriceNgn,
+      worthNgn: realD?.worthNgn,
       createdAt: d.created_at ?? null,
       categoryName: null,
       tags: [],
@@ -265,7 +273,7 @@ export async function loadFunnelCatalog(
       priceUsd: Number(d.price_usd) || 0,
     });
   }
-  return products;
+  return sanitizeProducts(products, "catalog", { allowZeroPrice: opts.includeZeroPrice });
 }
 
 export function findProduct(
@@ -823,7 +831,7 @@ export async function loadStore(args: {
     isStudent: student,
     bundle:
       student && unowned.length >= 2
-        ? { products: unowned, publicTotalNgn: publicTotal, priceNgn: bundlePriceNgn(publicTotal) }
+        ? { products: unowned, publicTotalNgn: publicTotal, priceNgn: bundlePriceForProducts(unowned) }
         : null,
   };
 }
@@ -856,7 +864,7 @@ const PROMO_SENT_STATUSES = ["sent", "bounced", "complained"];
  * True daily promo cap, enforced across every 6-hourly run.
  *
  * The cap state lives in funnel_settings (promo_daily_cap +
- * promo_cap_day, migration 0076): it advances at most once per Lagos
+ * promo_cap_day, migration 0077): it advances at most once per Lagos
  * day, by +50%, and only when the last 7 days' bounce rate is under
  * 2% and complaint rate under 0.1%. Otherwise it holds at 300.
  * sentToday counts today's funnel_email_log sends (Lagos day), so
@@ -868,7 +876,7 @@ const PROMO_SENT_STATUSES = ["sent", "bounced", "complained"];
  * too, which is conservative) over funnel promo sends in the same
  * window. Under 100 sends, or any read error, rates are unknown and
  * the cap holds at 300 rather than ramping on no data. Before
- * migration 0076 the cap columns are missing and this still enforces
+ * migration 0077 the cap columns are missing and this still enforces
  * a flat 300/day from the log count.
  */
 export async function resolvePromoDailyCap(
@@ -926,7 +934,7 @@ export async function resolvePromoDailyCap(
   let dailyCap = PROMO_BASE_DAILY_CAP;
   if (settingsRes.error) {
     console.error(
-      "[funnel-emails] promo cap state unreadable (migration 0076 pending?); flat base cap",
+      "[funnel-emails] promo cap state unreadable (migration 0077 pending?); flat base cap",
       settingsRes.error.message,
     );
   } else {
@@ -1145,7 +1153,7 @@ export async function runFunnelEmails(
   }
 
   // Welcome Day3/Day6 for new students. The dedupe row for these
-  // triggers needs migration 0076 (0073's check constraint rejected
+  // triggers needs migration 0077 (0073's check constraint rejected
   // welcome_day3_store / welcome_day6_offer, so they resent every run).
   const { data: newProfiles } = await admin
     .from("profiles")

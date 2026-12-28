@@ -3,7 +3,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
-import { bundlePriceNgn, productKey, quotePrice } from "@/lib/funnel/core";
+import { bundlePriceForProducts, productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -13,8 +13,10 @@ import {
   recordFunnelEvent,
   resolveOffer,
 } from "@/lib/funnel/server";
-import { formatNgn, FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
+import { FunnelCheckoutForm, LaunchCountdown } from "@/components/funnel/funnel-client";
 import { fallbackSummary, productPagePath } from "@/lib/product-pages";
+import { logFallback } from "@/lib/funnel/fallback";
+import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { readImpersonation } from "@/lib/impersonation";
 
 export const metadata: Metadata = { title: "Checkout" };
@@ -64,8 +66,10 @@ export default async function FunnelCheckoutPage({
       loadOwnedKeys(admin, studentId).catch(() => new Set<string>()),
       isPaidStudent(admin, studentId, catalog).catch(() => false),
     ]);
-  } catch {
-    return (<Shell><h1 className="font-display text-2xl font-bold text-neutral-900">Checkout is unavailable right now</h1><p className="mt-2 text-sm text-neutral-600">Your courses are safe. Try again in a few minutes.</p><Link href="/store" className="mt-4 inline-block text-sm font-semibold text-[#C00000]">Go to the student store</Link></Shell>);
+  } catch (error) {
+    logFallback("checkout", error, { product: searchParams.product ?? null });
+    const products = await loadFunnelCatalog(admin).catch(() => []);
+    return <PlainProductList products={products} heading="Checkout" buttonLabel="Get it now" hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`} />;
   }
   const surface = ["store", "lesson", "completion", "email", "bundle"].includes(
     searchParams.surface ?? "",
@@ -93,7 +97,7 @@ export default async function FunnelCheckoutPage({
       );
     }
     const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
-    const price = bundlePriceNgn(publicTotal);
+    const price = bundlePriceForProducts(unowned);
     void recordFunnelEvent(admin, {
       studentId,
       email: email || null,
@@ -110,7 +114,7 @@ export default async function FunnelCheckoutPage({
           {unowned.map((p) => (
             <li key={productKey(p)} className="flex justify-between gap-3">
               <span>{p.title}</span>
-              <span className="line-through">{formatNgn(p.publicPriceNgn)}</span>
+              {p.fixedPriceNgn ? <span>{formatNgn(p.publicPriceNgn)}</span> : <span className="line-through">{formatNgn(p.publicPriceNgn)}</span>}
             </li>
           ))}
         </ul>
@@ -218,7 +222,13 @@ export default async function FunnelCheckoutPage({
         </div>
       ) : null}
       <p className="mt-4 text-sm text-neutral-700">
-        {quote.priceNgn < quote.publicPriceNgn ? (
+        {product.fixedPriceNgn ? (
+          <span className="flex flex-col">
+            <span className="text-[15px] text-neutral-500">Worth {formatNgn(product.worthNgn ?? 19999)}</span>
+            <span className="text-lg font-bold text-[#C00000]">{formatNgn(4999)}</span>
+            <span>One payment. Yours forever.</span>
+          </span>
+        ) : quote.priceNgn < quote.publicPriceNgn ? (
           <>
             Public price <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>.
             Your {quote.isLaunchPrice ? "launch" : "student"} price is{" "}

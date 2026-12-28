@@ -103,8 +103,8 @@ await test("welcome step + dismissal window + new-student gate", () => {
   assert.equal(isNewStudent("not-a-date", now), false);
 });
 
-await test("migration 0076 extends the trigger constraint + cap/dismissal state", async () => {
-  const sql = await read("db/migrations/0076_welcome_cap_dedupe.sql");
+await test("migration 0077 extends the trigger constraint + cap/dismissal state", async () => {
+  const sql = await read("db/migrations/0077_welcome_cap_dedupe.sql");
   assert.match(sql, /'welcome_day3_store'/);
   assert.match(sql, /'welcome_day6_offer'/);
   assert.match(sql, /funnel_email_log_trigger_type_check/);
