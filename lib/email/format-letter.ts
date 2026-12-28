@@ -4,6 +4,19 @@
  * at sentence breaks, subheads built from words already in the section,
  * bold/red within limits, grey boxes for offer lists and guarantee,
  * one table button style. Inline styles only, under 90KB.
+ *
+ * Buyer format guard (2026-12-28, Agency Emails 18-35 reformatted in
+ * Resend; 12-17 already sent unreformatted and cannot be changed):
+ * every future Agency email rendered here must stay a personal letter
+ * with no raw URL visible in the HTML (the link lives only behind the
+ * button and the "tap here" text link), a centered #C00000 button
+ * labelled "Join the AI Ad Agency Program" (label supplied by the
+ * Agency caller), and dark-mode-proof colours: explicit light
+ * background and dark text inline on every block, button cell
+ * bgcolor + same-colour gradient with white label text, and
+ * color-scheme metas, so dark-mode inversion cannot wash out text
+ * or the button. Guarded by
+ * scripts/certification/test-agency-email-format.mjs (in test:unit).
  */
 export function esc(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -30,7 +43,7 @@ export function splitParagraph(text: string): string[] {
 
 function button(url: string, label: string, underLine = "Or tap here to get access") {
   const [before, after] = underLine.split("tap here");
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 8px"><tr><td bgcolor="${RED}" style="background-color:${RED};background-image:linear-gradient(${RED},${RED});border-radius:6px"><a href="${esc(url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none"><span style="color:#ffffff">${esc(label)}</span></a></td></tr></table><p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#555555">${esc(before)}<a href="${esc(url)}" style="color:#555555;text-decoration:underline">tap here</a>${esc(after ?? "")}</p>`;
+  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:8px auto"><tr><td align="center" bgcolor="${RED}" style="background-color:${RED};background-image:linear-gradient(${RED},${RED});border-radius:6px;text-align:center"><a href="${esc(url)}" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none"><span style="color:#ffffff">${esc(label)}</span></a></td></tr></table><p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#555555;text-align:center">${esc(before)}<a href="${esc(url)}" style="color:#555555;text-decoration:underline">tap here</a>${esc(after ?? "")}</p>`;
 }
 
 export type LetterOptions = {
@@ -136,7 +149,7 @@ export function formatLetter(opts: LetterOptions): { html: string; text: string 
     blocks.push(button(opts.paymentUrl, opts.buttonLabel, opts.buttonLabel.includes("Agency") ? "Or tap here to join" : "Or tap here to get access"));
   }
 
-  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${esc(opts.subject)}</title></head>
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(opts.subject)}</title></head>
 <body style="margin:0;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#1A1A1A">
 ${opts.preview ? `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;visibility:hidden;opacity:0">${esc(opts.preview)}</div>` : ""}
 <div style="max-width:600px;margin:0 auto;padding:28px 18px;background:#ffffff;text-align:left">
