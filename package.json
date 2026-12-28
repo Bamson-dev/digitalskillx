@@ -63,6 +63,7 @@
     "test:lesson-notes": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-lesson-notes.mjs",
     "test:zero-price-course": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-zero-price-course.mjs",
     "test:student-funnel": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-student-funnel.mjs",
+    "test:staging-saved-auth": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-staging-and-saved-authorization.mjs",
     "test:grow-sales-pages": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grow-sales-pages.mjs",
     "test:grand-slam-offers": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grand-slam-offers.mjs",
     "test:real-prices": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-real-prices.mjs",

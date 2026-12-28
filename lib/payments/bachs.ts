@@ -10,6 +10,7 @@ import {
   parseBachsCheckoutCreateResponse,
 } from "@/lib/payments/bachs-core";
 import { secureLog } from "@/lib/secure-log";
+import { assertNotStagingForCharge } from "@/lib/staging-guard-server";
 import type { VerifiedPayment } from "@/lib/payments/types";
 import type { VerifiedTransaction } from "@/lib/paystack";
 
@@ -124,6 +125,8 @@ export async function createBachsCheckoutSession(params: {
   successUrl: string;
   cancelUrl: string;
 }): Promise<{ id: string; url: string }> {
+  // Staging cannot charge through any provider.
+  assertNotStagingForCharge();
   const session = await bachsFetch<BachsCheckoutSession>("/v1/checkout-sessions", {
     method: "POST",
     body: JSON.stringify({

@@ -3,6 +3,7 @@ import { requireAdminApiAuth } from "@/lib/admin-api-auth";
 import { resolveResendApiKey } from "@/lib/email/provider";
 import { formatLetter } from "@/lib/email/format-letter";
 import { AGENCY_EMAILS } from "@/lib/email/agency-emails-data";
+import { isStagingServer } from "@/lib/staging-guard-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,6 +14,11 @@ export const runtime = "nodejs";
  * Email 9 was already done in the Resend UI.
  */
 export async function POST() {
+  // Broadcasts cannot be redirected to the staging inbox, so staging
+  // must never touch them.
+  if (isStagingServer()) {
+    return NextResponse.json({ error: "Broadcasts are off on staging" }, { status: 503 });
+  }
   const auth = await requireAdminApiAuth({ lite: true });
   if ("error" in auth) return auth.error;
   const apiKey = resolveResendApiKey();
