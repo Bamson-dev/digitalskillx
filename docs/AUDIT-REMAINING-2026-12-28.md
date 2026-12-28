@@ -17,3 +17,10 @@
 ## Report lines / card count
 - scripts/report-lines.mjs in prod container prints Dashboard errors (24h), Auto-fixed access (24h), Reusable card authorizations.
 - Admin funnel panel already shows "N reusable of M saved" (components/admin/funnel-panel.tsx).
+
+## Agency email format (item 4, 28 Dec 2026)
+- Status: Agency Emails 18-35 reformatted and Scheduled in Resend; Emails 12-17 were already sent unreformatted and cannot be changed. Item done in Resend; this note guards future sends.
+- In code, Agency copy is lib/email/agency-emails-data.ts (Emails 9-35, exact v2 copy, no raw URLs, [checkout link] marker only) and rendering is lib/email/format-letter.ts, called by app/api/admin/agency-reformat/route.ts with buttonLabel "Join the AI Ad Agency Program". No other Agency email template exists in the repo.
+- Buyer format enforced: personal letter (600px, Arial 17px/1.6, left-aligned, Bamidele sign-off), no raw URL visible in the HTML (link only behind the button and the "tap here" text link; the plain-text alternative carries the link, as text clients have no button), centered #C00000 button (align="center", margin 8px auto, bgcolor + same-colour gradient, white label), dark-mode proof (color-scheme + supported-color-schemes metas, explicit #ffffff background and #1A1A1A text inline on body/container/blocks).
+- Fix made 28 Dec: button table was left-aligned (margin:8px 0); now centered, under-button line centered, supported-color-schemes meta added. Copy words unchanged.
+- Guard: scripts/certification/test-agency-email-format.mjs renders every Agency email and asserts all of the above plus the exact caller label; wired into test:unit (CI) in scripts/certification/run-unit.mjs.
