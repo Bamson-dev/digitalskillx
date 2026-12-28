@@ -69,3 +69,5 @@ await test("only sales buy reaches checkout form; one-click untouched markers", 
 });
 
 console.log(`\n${passed} sales routing tests passed`);
+
+// CI rerun marker: sales routing.
