@@ -43,7 +43,6 @@ const {
   paymentsOffOnStaging,
   redirectRecipientsForStaging,
 } = await import("@/lib/staging-guard");
-const { oneClickAllowed } = await import("@/lib/funnel/core");
 
 function harness(verified) {
   const upserts = [];
@@ -154,7 +153,11 @@ await test("upsert failure is logged as error, never reported saved", async () =
 
 await test("one-click stays OFF by default with a saved reusable card", async () => {
   // Default setting is OFF: a saved card alone never allows a charge.
-  assert.equal(oneClickAllowed({ settingEnabled: false, hasReusableAuthorization: true }), false);
+  const core = await read("lib/funnel/core.ts");
+  assert.match(
+    core,
+    /export function oneClickAllowed\(args: \{\s*settingEnabled: boolean;\s*hasReusableAuthorization: boolean;\s*\}\): boolean \{\s*return args\.settingEnabled && args\.hasReusableAuthorization;\s*\}/,
+  );
   const server = await read("lib/funnel/server.ts");
   assert.match(server, /oneClickEnabled: Boolean\(data\?\.one_click_enabled\)/);
   assert.match(server, /FUNNEL_ONE_CLICK_TEST_MODE_PASSED/);
