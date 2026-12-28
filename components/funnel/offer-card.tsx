@@ -5,18 +5,20 @@ import { offerSaveNgn, type GrandSlamOffer } from "@/lib/grand-slam-offers";
 
 /**
  * Offer card. Lesson variant: STUDENT OFFER label, 20px headline,
- * result line, 3 tick bullets, price row, See everything inside
- * solid #C00000 and Get it now outlined, stacked on phones.
+ * result line, 3 tick bullets, price row. Both actions go to the
+ * sales page (/p/[slug]): Get it now is the main solid #C00000
+ * button, See everything inside is a text link under it. Only the
+ * sales page buy button goes to checkout.
  * Profit Kit price is fixed for everyone: Worth ₦19,999 grey 15px
  * with no strike-through, ₦4,999 large bold #C00000, then
  * "One payment. Yours forever."
  */
 export function GrandSlamOfferCard({
   offer, priceNgn, publicPriceNgn, isStudentPrice = true,
-  detailsHref, checkoutHref, eyebrow, onNotNow, variant = "card",
+  salesHref, eyebrow, onNotNow, variant = "card",
 }: {
   offer: GrandSlamOffer; priceNgn: number; publicPriceNgn: number;
-  isStudentPrice?: boolean; detailsHref: string; checkoutHref: string;
+  isStudentPrice?: boolean; salesHref: string;
   eyebrow?: string; onNotNow?: () => void; variant?: "card" | "lesson";
 }) {
   const save = offerSaveNgn(publicPriceNgn, priceNgn);
@@ -68,12 +70,12 @@ export function GrandSlamOfferCard({
           )}
         </p>
       )}
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-        <Link href={detailsHref} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] px-5 text-base font-bold text-white hover:bg-[#a30000] sm:w-auto">
-          See everything inside
-        </Link>
-        <Link href={checkoutHref} className="inline-flex h-12 w-full items-center justify-center rounded-lg border border-neutral-400 px-5 text-base font-semibold text-neutral-900 hover:border-neutral-700 sm:w-auto">
+      <div className="mt-4 flex flex-col items-start gap-1">
+        <Link href={salesHref} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] px-5 text-base font-bold text-white hover:bg-[#a30000] sm:w-auto">
           Get it now
+        </Link>
+        <Link href={salesHref} className="inline-flex min-h-11 items-center text-base font-semibold text-[#C00000] underline underline-offset-4 hover:text-[#a30000]">
+          See everything inside
         </Link>
       </div>
       {onNotNow ? (

@@ -1,5 +1,5 @@
 import { createAdminClientAsync } from "@/lib/supabase/admin";
-import { lessonTopicTag, productKey } from "@/lib/funnel/core";
+import { lessonTopicTag } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -71,8 +71,7 @@ export async function LessonOffer({
         offer={grandSlamOffer({ product: offer.product })}
         priceNgn={offer.quote.priceNgn}
         publicPriceNgn={offer.quote.publicPriceNgn}
-        detailsHref={productPagePath(offer.product, "lesson")}
-        checkoutHref={`/funnel/checkout?product=${productKey(offer.product)}&surface=lesson`}
+        salesHref={productPagePath(offer.product, "lesson")}
         targetType={offer.product.type}
         targetId={offer.product.id}
         sourceType={source.type}

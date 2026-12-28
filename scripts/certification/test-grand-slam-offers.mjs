@@ -194,7 +194,7 @@ await test("exact copy gaps are recorded, not hidden", () => {
   assert.ok(GRAND_SLAM_COPY_GAPS.some((gap) => gap.startsWith("Profit Kit:")));
 });
 
-await test("card contract: buttons, crossed price, save, red price only, mobile stack", async () => {
+await test("card contract: both buttons to sales page, Get it now solid, See text link, crossed price, save, mobile stack", async () => {
   const card = await read("components/funnel/offer-card.tsx");
   assert.ok(card.includes("See everything inside"));
   assert.ok(card.includes("Get it now"));
@@ -202,10 +202,10 @@ await test("card contract: buttons, crossed price, save, red price only, mobile 
   assert.ok(card.includes("You save"));
   assert.ok(card.includes("outcomeBullets.slice(0, 4)"));
   assert.ok(card.includes("flex-col"), "mobile first stack");
-  const redUses = card.match(/#C00000/g) ?? [];
-  const redPriceUses = card.match(/text-\[#C00000\]/g) ?? [];
-  assert.equal(redUses.length, redPriceUses.length, "red only as price text");
-  assert.ok(!/bg-\[#C00000\]|border-\[#C00000\]/.test(card));
+  assert.ok(card.includes("bg-[#C00000]"), "Get it now solid #C00000");
+  assert.ok(!card.includes("checkoutHref") && !card.includes("/funnel/checkout"), "card never goes to checkout");
+  assert.equal((card.match(/href=\{salesHref\}/g) ?? []).length, 2, "both card actions to the sales page");
+  assert.ok(card.indexOf("Get it now") < card.indexOf("See everything inside"), "Get it now is the main action");
 });
 
 await test("not now only on welcome card", async () => {
@@ -218,10 +218,10 @@ await test("not now only on welcome card", async () => {
   assert.ok(!completion.includes("onNotNow"));
   assert.ok(lesson.includes("GrandSlam") || lesson.includes("grandSlamOffer"));
   assert.ok(completion.includes("GrandSlamOfferCard"));
-  assert.ok(welcome.includes("salesHref") && welcome.includes("checkoutHref"));
+  assert.ok(welcome.includes("salesHref") && !welcome.includes("checkoutHref"));
 });
 
-await test("sales page renders stack, bonuses, guarantee title, red price only", async () => {
+await test("sales page renders stack, bonuses, guarantee title, red buy buttons", async () => {
   const page = await read("app/p/[slug]/page.tsx");
   assert.ok(page.includes("outcomeBullets"));
   assert.ok(page.includes("Bonuses included"));
@@ -230,10 +230,10 @@ await test("sales page renders stack, bonuses, guarantee title, red price only",
   assert.ok(page.includes("guaranteeTitle"));
   assert.ok(page.includes("Get it now"));
   assert.ok(page.includes("You save"));
-  assert.ok(!/bg-\[#C00000\]/.test(page), "no red button");
-  const redUses = page.match(/#C00000/g) ?? [];
-  const redPriceUses = page.match(/text-\[#C00000\]/g) ?? [];
-  assert.equal(redUses.length, redPriceUses.length, "red only as price text");
+  assert.ok(page.includes("bg-[#C00000]"), "buy buttons solid #C00000");
+  assert.ok(page.includes('buyButton("Get instant access")'), "top buy label");
+  assert.equal((page.match(/buyButton\("/g) ?? []).length, 4, "four buy buttons in page flow");
+  assert.ok(page.includes("sm:hidden") && page.includes("fixed inset-x-0 bottom-0"), "sticky phone bar");
 });
 
 console.log(`\n${passed} grand slam offer tests passed`);

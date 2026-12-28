@@ -10,8 +10,7 @@ export function LessonGrandSlamCard({
   offer,
   priceNgn,
   publicPriceNgn,
-  detailsHref,
-  checkoutHref,
+  salesHref,
   targetType,
   targetId,
   sourceType,
@@ -20,8 +19,7 @@ export function LessonGrandSlamCard({
   offer: GrandSlamOffer;
   priceNgn: number;
   publicPriceNgn: number;
-  detailsHref: string;
-  checkoutHref: string;
+  salesHref: string;
   targetType: string;
   targetId: string;
   sourceType: string;
@@ -48,8 +46,7 @@ export function LessonGrandSlamCard({
         offer={offer}
         priceNgn={priceNgn}
         publicPriceNgn={publicPriceNgn}
-        detailsHref={detailsHref}
-        checkoutHref={checkoutHref}
+        salesHref={salesHref}
         variant="lesson"
       />
       <button

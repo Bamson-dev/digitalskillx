@@ -69,7 +69,7 @@ export default async function FunnelCheckoutPage({
   } catch (error) {
     logFallback("checkout", error, { product: searchParams.product ?? null });
     const products = await loadFunnelCatalog(admin).catch(() => []);
-    return <PlainProductList products={products} heading="Checkout" buttonLabel="Get it now" hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`} />;
+    return <PlainProductList products={products} heading="Courses and products" />;
   }
   const surface = ["store", "lesson", "completion", "email", "bundle"].includes(
     searchParams.surface ?? "",
