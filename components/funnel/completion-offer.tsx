@@ -10,7 +10,6 @@ import {
 } from "@/lib/funnel/server";
 import { productPagePath } from "@/lib/product-pages";
 import { grandSlamOffer } from "@/lib/grand-slam-offers";
-import { productKey } from "@/lib/funnel/core";
 import { GrandSlamOfferCard } from "@/components/funnel/offer-card";
 
 /**
@@ -60,8 +59,7 @@ export async function CompletionOffer({
           offer={grandSlamOffer({ product: offer.product })}
           priceNgn={offer.quote.priceNgn}
           publicPriceNgn={offer.quote.publicPriceNgn}
-          detailsHref={productPagePath(offer.product, "completion")}
-          checkoutHref={`/funnel/checkout?product=${productKey(offer.product)}&surface=completion`}
+          salesHref={productPagePath(offer.product, "completion")}
           eyebrow="Your next step"
         />
       </div>

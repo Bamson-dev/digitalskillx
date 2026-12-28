@@ -18,7 +18,6 @@ export function WelcomeOfferCard({
   price,
   publicPrice,
   salesHref,
-  checkoutHref,
   href,
 }: {
   title: string;
@@ -26,7 +25,6 @@ export function WelcomeOfferCard({
   price: number;
   publicPrice: number;
   salesHref?: string;
-  checkoutHref?: string;
   /** Legacy single link, kept for older callers. */
   href?: string;
 }) {
@@ -51,14 +49,13 @@ export function WelcomeOfferCard({
     launchedAt: null,
   };
   const offer = grandSlamOffer({ product });
-  const detailsHref = salesHref ?? href ?? "#";
+  const targetHref = salesHref ?? href ?? "#";
   return (
     <GrandSlamOfferCard
       offer={offer}
       priceNgn={price}
       publicPriceNgn={publicPrice}
-      detailsHref={detailsHref}
-      checkoutHref={checkoutHref ?? detailsHref}
+      salesHref={targetHref}
       eyebrow="Welcome offer"
       onNotNow={() => {
         setHide(true);

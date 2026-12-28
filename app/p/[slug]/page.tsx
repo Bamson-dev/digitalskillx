@@ -211,21 +211,26 @@ async function ProductOrImportedPageInner({
     ownedKeys.has("course:dd37c19c-2f01-4be2-b7bb-5723b6188cc7")
       ? copy.bonuses.map((bonus) => ({ ...bonus, detail: "Already in your account." }))
       : copy.bonuses;
-  const buyButton = owned ? (
-    <Link
-      href="/dashboard"
-      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-neutral-950 px-6 text-base font-bold text-white hover:bg-neutral-800 sm:w-auto"
-    >
-      You own this. Go to your dashboard
-    </Link>
-  ) : (
-    <Link
-      href={checkoutHref}
-      className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-neutral-950 px-6 text-base font-bold text-white hover:bg-neutral-800 sm:w-auto"
-    >
-      Get it now
-    </Link>
-  );
+  // The only buy route to checkout (with the order bump) is here on
+  // the sales page. Cards and emails link to this page instead.
+  // Four buy buttons in the page flow, all solid #C00000, plus a
+  // sticky phone bar. No client JS for any of them.
+  const buyButton = (label: string) =>
+    owned ? (
+      <Link
+        href="/dashboard"
+        className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-neutral-950 px-6 text-base font-bold text-white hover:bg-neutral-800 sm:w-auto"
+      >
+        You own this. Go to your dashboard
+      </Link>
+    ) : (
+      <Link
+        href={checkoutHref}
+        className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] px-6 text-base font-bold text-white hover:bg-[#a30000] sm:w-auto"
+      >
+        {label}
+      </Link>
+    );
 
   return (
     <main className="min-h-screen bg-white text-left text-neutral-900">
@@ -237,7 +242,7 @@ async function ProductOrImportedPageInner({
           valueNgn={quote.priceNgn}
         />
       ) : null}
-      <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:py-12">
+      <div className="mx-auto w-full max-w-3xl px-4 pb-28 pt-8 sm:py-12">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-neutral-700">
           DigitalSkillX
         </p>
@@ -246,13 +251,6 @@ async function ProductOrImportedPageInner({
         </h1>
         {copy.sub ? (
           <p className="mt-3 text-base leading-7 text-neutral-800">{copy.sub}</p>
-        ) : null}
-        {copy.outcomeBullets.length ? (
-          <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
-            {copy.outcomeBullets.slice(0, 4).map((bullet) => (
-              <li key={bullet}>{bullet}</li>
-            ))}
-          </ul>
         ) : null}
 
         <div className="relative mt-6 overflow-hidden rounded-xl border border-neutral-200">
@@ -300,7 +298,7 @@ async function ProductOrImportedPageInner({
               <LaunchCountdown endsAt={quote.launchEndsAt} />
             </p>
           ) : null}
-          <div className="mt-4">{buyButton}</div>
+          <div className="mt-4">{buyButton("Get instant access")}</div>
           {!student && !owned ? (
             <p className="mt-3 text-sm leading-6 text-neutral-700">
               Already a student who has bought before?{" "}
@@ -324,6 +322,16 @@ async function ProductOrImportedPageInner({
         ) : null}
 
         {copy.offer.why ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">Why it keeps happening</h2><p className="mt-3 text-base leading-7 text-neutral-800">{copy.offer.why}</p></section>) : null}
+        {copy.outcomeBullets.length ? (
+          <section aria-label="What changes for you" className="mt-10">
+            <h2 className="font-display text-2xl font-bold text-neutral-950">What changes for you</h2>
+            <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
+              {copy.outcomeBullets.slice(0, 4).map((bullet) => (
+                <li key={bullet}>{bullet}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {copy.offer.solution ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">The solution</h2><p className="mt-3 text-base leading-7 text-neutral-800">{copy.offer.solution}</p></section>) : null}
         {copy.inside.length ? (
           <section aria-label="What is inside" className="mt-10">
@@ -360,8 +368,26 @@ async function ProductOrImportedPageInner({
           </section>
         ) : null}
 
-        <div className="mt-6">{buyButton}</div>
-        {copy.offer.steps?.length ? (<section className="mt-10"><h2 className="font-display text-2xl font-bold text-neutral-950">How to use it</h2><ol className="mt-4 list-decimal space-y-2 pl-5 text-base leading-7 text-neutral-800">{copy.offer.steps.map((x)=><li key={x}>{x}</li>)}</ol></section>) : null}
+        <div className="mt-6">{buyButton("Get it now")}</div>
+        <section aria-label="Time and effort" className="mt-10">
+          <h2 className="font-display text-2xl font-bold text-neutral-950">Time and effort</h2>
+          {copy.insideCountLabel ? (
+            <p className="mt-3 text-base leading-7 text-neutral-800">
+              {copy.insideCountLabel}, ready in your dashboard the moment your payment is confirmed. Work through it at your own pace. There is no deadline and your access does not expire.
+            </p>
+          ) : (
+            <p className="mt-3 text-base leading-7 text-neutral-800">
+              Ready in your dashboard the moment your payment is confirmed. Work through it at your own pace. There is no deadline and your access does not expire.
+            </p>
+          )}
+          {copy.offer.steps?.length ? (
+            <ol className="mt-4 list-decimal space-y-2 pl-5 text-base leading-7 text-neutral-800">
+              {copy.offer.steps.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ol>
+          ) : null}
+        </section>
         {copy.whoFor.length ? (
           <section aria-label="Who this is for" className="mt-10">
             <h2 className="font-display text-2xl font-bold text-neutral-950">
@@ -400,6 +426,32 @@ async function ProductOrImportedPageInner({
           </section>
         ) : null}
 
+        <section aria-label="What you get" className="mt-10 rounded-xl border border-neutral-200 bg-neutral-50 p-5">
+          <h2 className="font-display text-2xl font-bold text-neutral-950">What you get</h2>
+          <ul className="mt-4 list-disc space-y-2 pl-5 text-left text-base leading-7 text-neutral-800">
+            {copy.inside.slice(0, 6).map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+            {bonuses.map((bonus) => (
+              <li key={bonus.name}>Bonus: {bonus.name}</li>
+            ))}
+          </ul>
+          <p className="mt-4 text-base leading-7 text-neutral-800">
+            {product.title}:{" "}
+            <span className="text-xl font-bold text-[#C00000]">{formatNgn(quote.priceNgn)}</span>
+            {quote.priceNgn < quote.publicPriceNgn ? (
+              <>
+                {" "}
+                <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>
+                {". You save "}
+                <span className="font-bold text-[#C00000]">{formatNgn(saveNgn)}</span>
+              </>
+            ) : null}
+            . One payment. Yours forever.
+          </p>
+          <div className="mt-4">{buyButton("Get it now")}</div>
+        </section>
+
         <section aria-label="Questions" className="mt-10">
           <h2 className="font-display text-2xl font-bold text-neutral-950">
             Questions, answered plainly
@@ -431,13 +483,30 @@ async function ProductOrImportedPageInner({
               </>
             ) : null}
           </p>
-          <div className="mt-4">{buyButton}</div>
-          {copy.offer.ps ? <p className="mt-4 text-base leading-7 text-neutral-800"><strong>P.S.</strong> {copy.offer.ps}</p> : null}
+          <div className="mt-4">{buyButton("Get it now")}</div>
           <p className="mt-3 text-sm leading-6 text-neutral-700">
             One payment. Yours forever. Opens in your dashboard the moment you pay.
           </p>
         </section>
+        {copy.offer.ps ? (
+          <p className="mt-6 text-base leading-7 text-neutral-800">
+            <strong>P.S.</strong> {copy.offer.ps}
+          </p>
+        ) : null}
       </div>
+      {!owned ? (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-neutral-200 bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:hidden">
+          <div className="flex items-center gap-3">
+            <p className="shrink-0 text-base font-bold text-[#C00000]">{formatNgn(quote.priceNgn)}</p>
+            <Link
+              href={checkoutHref}
+              className="inline-flex h-12 flex-1 items-center justify-center rounded-lg bg-[#C00000] px-5 text-base font-bold text-white hover:bg-[#a30000]"
+            >
+              Get it now
+            </Link>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }
@@ -494,8 +563,6 @@ export default async function ProductOrImportedPage(props: {
       <PlainProductList
         products={product ? [product] : catalog}
         heading={product ? product.title : "Courses and products"}
-        buttonLabel="Get it now"
-        hrefFor={(p) => `/funnel/checkout?product=${p.type}:${p.id}&surface=checkout`}
       />
     );
   }

@@ -1320,8 +1320,9 @@ export async function runFunnelEmails(
       sourceTitle: candidate.sourceTitle,
       now,
     });
-    const checkoutUrl = `${siteUrl()}/funnel/checkout?product=${target.type}:${target.id}&surface=email`;
     const { productPagePath } = await import("@/lib/product-pages");
+    // Email buttons go to the sales page. Only the sales page buy
+    // button goes to checkout (with the order bump).
     const detailsUrl = `${siteUrl()}${productPagePath(target, "email")}`;
     const stopUrl = `${siteUrl()}/funnel/stop-sales?email=${encodeURIComponent(email)}`;
     const footerHtml = `<p style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#595959">See the full details first: <a href="${detailsUrl}" style="color:#C00000;text-decoration:underline">what is inside, who it is for and the price</a>.</p><p style="margin:12px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#595959">You are getting this because you are a DigitalSkillX student. <a href="${stopUrl}" style="color:#595959;text-decoration:underline">Stop sales emails</a>. This stops promotions only. Your course access and account emails continue.</p>`;
@@ -1329,7 +1330,7 @@ export async function runFunnelEmails(
       greeting: `Hello ${firstName},`,
       paragraphs: copy.paragraphs,
       signOff: "Talk soon,",
-      paymentUrl: checkoutUrl,
+      paymentUrl: detailsUrl,
       buttonLabel: "GET INSTANT ACCESS NOW →",
       subject: copy.subject,
       footerHtml,

@@ -214,7 +214,7 @@ await test("wiring: /p page, checkout buy, pixel, links, audit, cover", async ()
 
   const store = await read("app/(student)/store/page.tsx");
   assert.ok(store.includes("productPagePath(product, \"store\")"));
-  assert.ok(store.includes("/funnel/checkout?product="), "store Buy unchanged");
+  assert.ok(!store.includes("/funnel/checkout?product="), "store card goes to sales page, not checkout");
 
   const lesson = await read("components/funnel/lesson-offer.tsx");
   assert.ok(lesson.includes('productPagePath(offer.product, "lesson")'));
@@ -223,7 +223,8 @@ await test("wiring: /p page, checkout buy, pixel, links, audit, cover", async ()
 
   const server = await read("lib/funnel/server.ts");
   assert.ok(server.includes("productPagePath(target, \"email\")"), "email details link");
-  assert.ok(server.includes("surface=email"), "email checkout button unchanged");
+  assert.ok(!server.includes("surface=email"), "email button goes to sales page, not checkout");
+  assert.ok(server.includes("paymentUrl: detailsUrl"), "email main button is the sales page");
 
   const audit = await read("app/(admin)/admin/(panel)/listings-audit/page.tsx");
   assert.ok(audit.includes("NEEDS YOU"));

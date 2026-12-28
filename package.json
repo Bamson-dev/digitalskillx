@@ -65,7 +65,8 @@
     "test:grow-sales-pages": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grow-sales-pages.mjs",
     "test:grand-slam-offers": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grand-slam-offers.mjs",
     "test:real-prices": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-real-prices.mjs",
-    "test:grow": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grow.mjs"
+    "test:grow": "node --import ./scripts/certification/register-ts-ext.mjs scripts/certification/test-grow.mjs",
+    "test:sales-routing": "node scripts/certification/test-sales-routing.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1106.0",
