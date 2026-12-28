@@ -808,3 +808,15 @@ console.log("PASS: classroom companion rarity + reduced-motion guards");
   if (r.status !== 0) { console.error(r.stdout); console.error(r.stderr); process.exit(r.status ?? 1); }
   console.log("PASS: real prices suite (blocks deploy on price mismatch)");
 }
+
+{
+  const { spawnSync } = await import("node:child_process");
+  for (const suite of ["test-lesson-notes.mjs", "test-zero-price-course.mjs", "test-staging-and-saved-authorization.mjs"]) {
+    const r = spawnSync(process.execPath,
+      ["--import", join(root, "scripts/certification/register-ts-ext.mjs"),
+       join(root, "scripts/certification", suite)],
+      { cwd: root, encoding: "utf8" });
+    if (r.status !== 0) { console.error(r.stdout); console.error(r.stderr); process.exit(r.status ?? 1); }
+    console.log(`PASS: ${suite} suite`);
+  }
+}

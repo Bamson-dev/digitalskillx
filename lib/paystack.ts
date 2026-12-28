@@ -3,6 +3,7 @@ import crypto from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPaystackSecretKey, paystackSecretKeyConfigured } from "@/lib/env-paystack";
 import { runtimeEnv } from "@/lib/runtime-env";
+import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
 import type { Database } from "@/types/database";
 
 const BASE = "https://api.paystack.co";
@@ -13,6 +14,20 @@ export async function paystackConfigured(supabase?: SupabaseClient<Database>) {
 
 export function publicKey() {
   return runtimeEnv("NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY") ?? "";
+}
+
+/**
+ * Charging guard: on staging, or when the Paystack keys are empty,
+ * checkout cannot charge and shows exactly the staging message.
+ * Verification paths are not guarded; they never move money.
+ */
+async function chargeSecretKey(supabase?: SupabaseClient<Database>): Promise<string> {
+  if (isStagingServer()) throw new Error(STAGING_PAYMENTS_OFF_MESSAGE);
+  try {
+    return await getPaystackSecretKey(supabase);
+  } catch {
+    throw new Error(STAGING_PAYMENTS_OFF_MESSAGE);
+  }
 }
 
 export type InitializeParams = {
@@ -32,7 +47,7 @@ export async function initializeTransaction(
   params: InitializeParams,
   supabase?: SupabaseClient<Database>,
 ) {
-  const secret = await getPaystackSecretKey(supabase);
+  const secret = await chargeSecretKey(supabase);
   const res = await fetch(`${BASE}/transaction/initialize`, {
     method: "POST",
     headers: {
@@ -148,7 +163,7 @@ export async function chargeAuthorization(
   },
   supabase?: SupabaseClient<Database>,
 ) {
-  const secret = await getPaystackSecretKey(supabase);
+  const secret = await chargeSecretKey(supabase);
   const res = await fetch(`${BASE}/transaction/charge_authorization`, {
     method: "POST",
     headers: {

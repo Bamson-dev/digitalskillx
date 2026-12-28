@@ -24,6 +24,57 @@ import type { Json } from "@/types/database";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+type AdminClient = Awaited<ReturnType<typeof createAdminClientAsync>>;
+
+/**
+ * Save the reusable card authorization for a native DigitalSkillX
+ * checkout payment. captureSavedAuthorization re-verifies the payment
+ * with Paystack and only saves a verified successful, reusable card
+ * authorization (transfer/USSD skipped), idempotently per student.
+ * Never throws into the webhook response: outcomes are logged inside.
+ */
+async function captureNativeSavedAuthorization(
+  admin: AdminClient,
+  reference: string,
+  studentIdHint: string | null,
+  emailHint: string | null,
+): Promise<void> {
+  try {
+    let studentId = studentIdHint;
+    let email = (emailHint ?? "").trim().toLowerCase();
+    if (!studentId) {
+      const { data: tx } = await admin
+        .from("transactions")
+        .select("student_id")
+        .eq("reference", reference)
+        .maybeSingle();
+      studentId = tx?.student_id ?? null;
+    }
+    if (!studentId && email) {
+      const { data: prof } = await admin
+        .from("profiles")
+        .select("id")
+        .ilike("email", email)
+        .maybeSingle();
+      studentId = prof?.id ?? null;
+    }
+    if (studentId && !email) {
+      const { data: prof } = await admin
+        .from("profiles")
+        .select("email")
+        .eq("id", studentId)
+        .maybeSingle();
+      email = (prof?.email ?? "").trim().toLowerCase();
+    }
+    await captureSavedAuthorization(admin, reference, studentId, email);
+  } catch (err) {
+    secureLog("error", "webhooks/paystack", "saved authorization capture failed", {
+      reference,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export async function POST(request: NextRequest) {
   await bootstrapRuntimeSecrets();
 
@@ -142,7 +193,10 @@ export async function POST(request: NextRequest) {
       } else {
         await recoveryOnPaymentSucceeded(admin, reference);
       }
-      if (buyerEmail) { const {data:prof}=await admin.from("profiles").select("id").ilike("email",buyerEmail).maybeSingle(); if(prof?.id) await captureSavedAuthorization(admin,reference,prof.id,buyerEmail).catch(()=>null); }
+      if (buyerEmail) {
+        const { data: prof } = await admin.from("profiles").select("id").ilike("email", buyerEmail).maybeSingle();
+        if (prof?.id) await captureSavedAuthorization(admin, reference, prof.id, buyerEmail);
+      }
       return NextResponse.json({
         received: true,
         external: true,
@@ -176,6 +230,15 @@ export async function POST(request: NextRequest) {
       clientIpAddress: event.data?.ip_address ?? null,
     });
     await recoveryOnPaymentSucceeded(admin, reference);
+    // Native checkout retry: still save the reusable card authorization
+    // (re-verified, idempotent) so a first delivery that fulfilled via
+    // another path does not lose it.
+    await captureNativeSavedAuthorization(
+      admin,
+      reference,
+      txBefore.student_id ?? null,
+      event.data?.customer?.email ?? null,
+    );
     return NextResponse.json({ received: true, alreadyFulfilled: true });
   }
 
@@ -234,5 +297,15 @@ export async function POST(request: NextRequest) {
     courseId: txBefore?.course_id ?? null,
     amountKobo: typeof event.data?.amount === "number" ? event.data.amount : 0,
   });
+
+  // Native DSX checkout: save the reusable card authorization from this
+  // verified successful payment for a later one-click offer. One-click
+  // itself stays OFF behind its own setting; capture never charges.
+  await captureNativeSavedAuthorization(
+    admin,
+    reference,
+    txBefore?.student_id ?? null,
+    result.buyerEmail ?? pendingCheckout.checkout_email ?? event.data?.customer?.email ?? null,
+  );
   return NextResponse.json({ received: true });
 }
