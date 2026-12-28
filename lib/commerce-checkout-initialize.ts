@@ -9,6 +9,7 @@ import { CHECKOUT_REF_COOKIE, checkoutRefCookieOptions, hashCheckoutBinding } fr
 import { resolveLiveOfferForCheckout } from "@/lib/commerce-offers";
 import { bundleProvidesNewValue } from "@/lib/commerce-ownership";
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
+import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
 import type { Json } from "@/types/database";
 
 type InitArgs = {
@@ -33,14 +34,8 @@ type InitArgs = {
 export async function initializeCommerceCheckout(args: InitArgs): Promise<NextResponse> {
   const { admin, userId, profile, body } = args;
 
-  if (!(await paystackConfigured())) {
-    return NextResponse.json(
-      {
-        error:
-          "Paystack is not configured. Save your Paystack secret key under Admin → Settings → Integrations, then open any admin page once (or redeploy with PAYSTACK_SECRET_KEY in Coolify Runtime).",
-      },
-      { status: 503 },
-    );
+  if (isStagingServer() || !(await paystackConfigured())) {
+    return NextResponse.json({ error: STAGING_PAYMENTS_OFF_MESSAGE }, { status: 503 });
   }
 
   let checkoutEmail = profile?.email?.trim().toLowerCase() ?? "";

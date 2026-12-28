@@ -7,8 +7,10 @@ import {
 } from "@/lib/email/provider";
 import type { SendEmailParams, SendEmailResult } from "@/lib/email/types";
 import type { EmailSenderConfig } from "@/lib/platform-settings";
-import { secureLogError } from "@/lib/secure-log";
+import { secureLog, secureLogError } from "@/lib/secure-log";
 import { ErrorCode } from "@/lib/error-codes";
+import { redirectRecipientsForStaging } from "@/lib/staging-guard";
+import { isStagingServer } from "@/lib/staging-guard-server";
 
 function toRecipientList(to: string | string[]): string[] {
   return (Array.isArray(to) ? to : [to])
@@ -38,7 +40,17 @@ export async function sendViaResend(
   const fromName = resolveResendFromName() || sender.fromName || "DigitalSkillX";
   const from = params.from?.trim() || `${fromName} <${fromAddress}>`;
 
-  const recipients = toRecipientList(params.to);
+  // Central staging guard at the lowest send layer: even direct callers
+  // of sendViaResend can only reach the staging inbox on staging.
+  const staging = isStagingServer();
+  const recipients = staging
+    ? redirectRecipientsForStaging(params.to, true)
+    : toRecipientList(params.to);
+  if (staging) {
+    secureLog("info", "email", "staging email redirected", {
+      originalRecipientCount: toRecipientList(params.to).length,
+    });
+  }
   if (recipients.length === 0) {
     return { error: new Error("Email recipient is required") };
   }

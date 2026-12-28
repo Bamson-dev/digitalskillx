@@ -18,6 +18,10 @@ import { fallbackSummary, productPagePath } from "@/lib/product-pages";
 import { logFallback } from "@/lib/funnel/fallback";
 import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { readImpersonation } from "@/lib/impersonation";
+import { headers } from "next/headers";
+import { paystackConfigured, publicKey } from "@/lib/paystack";
+import { paymentsOffOnStaging } from "@/lib/staging-guard";
+import { isStagingServer } from "@/lib/staging-guard-server";
 
 export const metadata: Metadata = { title: "Checkout" };
 export const dynamic = "force-dynamic";
@@ -33,6 +37,14 @@ export default async function FunnelCheckoutPage({
   searchParams: { product?: string; bundle?: string; surface?: string };
 }) {
   await bootstrapRuntimeSecrets();
+  // Staging / empty Paystack keys: checkout shows the staging message and
+  // cannot charge (the API enforces the same guard server-side).
+  const requestHost =
+    headers().get("x-forwarded-host")?.split(",")[0]?.trim() ?? headers().get("host");
+  const paymentsOff = paymentsOffOnStaging({
+    staging: isStagingServer(requestHost),
+    paystackKeysConfigured: Boolean(publicKey()) && (await paystackConfigured()),
+  });
   const admin = await createAdminClientAsync();
   const supabase = createClient();
   const {
@@ -134,6 +146,7 @@ export default async function FunnelCheckoutPage({
             needsDetails={!studentId}
             initialEmail={email}
             initialName={fullName}
+            paymentsOff={paymentsOff}
           />
         </div>
       </Shell>
@@ -268,6 +281,7 @@ export default async function FunnelCheckoutPage({
           needsDetails={!studentId}
           initialEmail={email}
           initialName={fullName}
+          paymentsOff={paymentsOff}
         />
       </div>
     </Shell>

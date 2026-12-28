@@ -25,6 +25,7 @@ import {
   learnCertificateUsdToCents,
 } from "@/lib/learn-certificate-pricing";
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
+import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
 import type { DbClient } from "@/lib/db/client";
 
 function jsonError(message: string, status: number) {
@@ -137,11 +138,8 @@ export async function initializeLearningPathCertificateCheckout(params: {
     return response;
   }
 
-  if (!(await paystackConfigured())) {
-    return jsonError(
-      "Paystack is not configured. Save your Paystack secret key under Admin → Settings → Integrations.",
-      503,
-    );
+  if (isStagingServer() || !(await paystackConfigured())) {
+    return jsonError(STAGING_PAYMENTS_OFF_MESSAGE, 503);
   }
 
   let checkoutEmail = params.profile?.email?.trim().toLowerCase() ?? "";

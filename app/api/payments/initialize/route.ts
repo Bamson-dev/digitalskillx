@@ -30,6 +30,7 @@ import {
 } from "@/lib/payments/bachs-core";
 import { createBachsCheckoutSession } from "@/lib/payments/bachs";
 import { alertBachsOwner } from "@/lib/payments/bachs-alerts-server";
+import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
@@ -319,11 +320,8 @@ export async function POST(request: NextRequest) {
 
     // Bachs availability was already enforced by resolveGatewayRoute (503
     // with a buyer-facing message). Paystack keeps its existing check.
-    if (activeProvider === "paystack" && !(await paystackConfigured())) {
-      return jsonError(
-        "Paystack is not configured. Save your Paystack secret key under Admin → Settings → Integrations, then open any admin page once (or redeploy with PAYSTACK_SECRET_KEY in Coolify Runtime).",
-        503,
-      );
+    if (isStagingServer() || (activeProvider === "paystack" && !(await paystackConfigured()))) {
+      return jsonError(STAGING_PAYMENTS_OFF_MESSAGE, 503);
     }
 
     // Minor units of the ROUTED currency: kobo from price_ngn for

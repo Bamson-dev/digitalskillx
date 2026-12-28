@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { formatNgn } from "@/lib/funnel/core";
+import { STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard";
 
 
 /** Real countdown to the end of a launch window. */
@@ -41,6 +42,8 @@ type CheckoutProps = {
   needsDetails: boolean;
   initialEmail: string;
   initialName: string;
+  /** Staging / empty Paystack keys: show the staging message, no charge. */
+  paymentsOff?: boolean;
 };
 
 /** Checkout with the order bump tick box directly above the pay button. */
@@ -53,6 +56,10 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
   const total = props.mainPriceNgn + (includeBump && props.bump ? props.bump.priceNgn : 0);
 
   async function pay() {
+    if (props.paymentsOff) {
+      setError(STAGING_PAYMENTS_OFF_MESSAGE);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -130,7 +137,11 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
         </label>
       ) : null}
 
-      {error ? (
+      {props.paymentsOff ? (
+        <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">
+          {STAGING_PAYMENTS_OFF_MESSAGE}
+        </p>
+      ) : error ? (
         <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">
           {error}
         </p>
@@ -139,7 +150,7 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
       <button
         type="button"
         onClick={pay}
-        disabled={busy}
+        disabled={busy || props.paymentsOff}
         className="flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] text-base font-bold text-white hover:bg-[#a30000] disabled:opacity-60"
       >
         {busy ? "Starting secure checkout..." : `Pay ${formatNgn(total)} now`}

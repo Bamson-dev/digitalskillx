@@ -4,6 +4,8 @@ import { sendViaResend } from "@/lib/email/providers/resend";
 import { isInternalRecipient, isSyntheticTestRecipient } from "@/lib/email/synthetic-recipient";
 import { filterSuppressedRecipients } from "@/lib/email/suppression";
 import type { SendEmailParams, SendEmailResult } from "@/lib/email/types";
+import { redirectRecipientsForStaging } from "@/lib/staging-guard";
+import { isStagingServer } from "@/lib/staging-guard-server";
 
 export type { SendEmailParams, SendEmailResult } from "@/lib/email/types";
 
@@ -17,6 +19,16 @@ function hasSyntheticRecipient(to: string | string[]) {
  * and durable outbox jobs retry through Resend using their idempotency keys.
  */
 export async function sendEmail(params: SendEmailParams): Promise<SendEmailResult> {
+  // Staging guard: every email goes only to the staging inbox, never to
+  // real students. Runs before synthetic/internal/suppression checks so a
+  // staging copy is not dropped because the original recipient was.
+  if (isStagingServer()) {
+    const sender = await getEmailSenderConfig();
+    return sendViaResend(
+      { ...params, to: redirectRecipientsForStaging(params.to, true) },
+      sender,
+    );
+  }
   if (hasSyntheticRecipient(params.to)) {
     return { skipped: true, error: new Error("Skipped synthetic test recipient") };
   }
