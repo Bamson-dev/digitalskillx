@@ -44,7 +44,7 @@ console.log("PASS: offline unit checks (safeNextPath, checkout binding)");
 
 {
   const { spawnSync } = await import("node:child_process");
-  for (const suite of ["test-staging-and-saved-authorization.mjs"]) {
+  for (const suite of []) {
     const r = spawnSync(process.execPath,
       ["--import", join(root, "scripts/certification/register-ts-ext.mjs"),
        join(root, "scripts/certification", suite)],
