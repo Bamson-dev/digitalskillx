@@ -91,7 +91,10 @@ async function runSlot(slot) {
       }
       log("cycle completed; sent=" + Number(payload.sent ?? 0) +
         ", skipped=" + Number(payload.skipped ?? 0) +
-        ", candidates=" + Number(payload.candidates ?? 0));
+        ", candidates=" + Number(payload.candidates ?? 0) +
+        ", logErrors=" + Number(payload.logErrors ?? 0) +
+        ", dailyCap=" + Number(payload.dailyCap ?? 0) +
+        ", sentToday=" + Number(payload.sentToday ?? 0));
     } finally {
       clearTimeout(timeout);
       activeController = undefined;

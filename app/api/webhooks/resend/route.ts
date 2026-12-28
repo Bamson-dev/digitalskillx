@@ -6,14 +6,16 @@ import { buildRecoveryDeps } from "@/lib/payment-recovery/server";
 import { handleResendEvent } from "@/lib/payment-recovery/engine";
 import { buildPurchaseEmailDeps } from "@/lib/purchase-email/server";
 import { applyResendDeliveryEvent } from "@/lib/purchase-email/engine";
+import { recordFunnelEmailDeliveryEvent } from "@/lib/funnel/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
  * Resend delivery webhook (Svix-signed). Records delivery, bounce, complaint and
- * suppression events for payment recovery emails and for monitored purchase
- * emails (lib/purchase-email). Secret: RESEND_WEBHOOK_SECRET.
+ * suppression events for payment recovery emails, monitored purchase
+ * emails (lib/purchase-email) and funnel promo emails (bounce/complaint
+ * feed for the daily promo cap). Secret: RESEND_WEBHOOK_SECRET.
  */
 export async function POST(request: NextRequest) {
   await bootstrapRuntimeSecrets();
@@ -41,7 +43,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
   }
 
-  const { db, deps } = await buildRecoveryDeps();
+  const { db, deps, admin } = await buildRecoveryDeps();
   // Idempotency: one row per Svix message id.
   const seen = await db
     .from("payment_recovery_webhook_events")
@@ -66,7 +68,19 @@ export async function POST(request: NextRequest) {
       );
       purchaseHandled = applied.handled;
     }
-    return NextResponse.json({ received: true, handled: result.handled || purchaseHandled });
+    // Funnel promo bounce/complaint feed for the daily-cap ramp.
+    let funnelHandled = false;
+    if (!result.handled && !purchaseHandled) {
+      const funnel = await recordFunnelEmailDeliveryEvent(
+        admin,
+        evt as Parameters<typeof recordFunnelEmailDeliveryEvent>[1],
+      );
+      funnelHandled = funnel.handled;
+    }
+    return NextResponse.json({
+      received: true,
+      handled: result.handled || purchaseHandled || funnelHandled,
+    });
   } catch (err) {
     // Let Resend retry: forget the id so the retry is not treated as a duplicate.
     await db.from("payment_recovery_webhook_events").delete().eq("id", String(id));

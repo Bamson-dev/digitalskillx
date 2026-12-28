@@ -10,9 +10,11 @@ import {
   type FunnelSlot,
 } from "@/lib/funnel/core";
 import {
+  countSavedAuthorizations,
   ensureFunnelSetup,
   getFunnelSettings,
   loadFunnelCatalog,
+  oneClickTestModePassed,
   saveOfferMapEntry,
   setOneClickEnabled,
 } from "@/lib/funnel/server";
@@ -42,6 +44,9 @@ export async function GET(request: NextRequest) {
         oneClickEnabled: settings.oneClickEnabled,
         tablesReady: settings.tablesReady,
         paystackTestMode: await paystackTestMode(),
+        oneClickTestModePassed: oneClickTestModePassed(),
+        // Counts only; authorization codes never leave the server.
+        savedAuthorizations: await countSavedAuthorizations(admin),
       },
       products: catalog.map((p) => ({
         type: p.type,
@@ -84,6 +89,19 @@ export async function POST(request: NextRequest) {
   };
   try {
     if (body.action === "set_one_click") {
+      // Gate: ON only after a Paystack test-mode charge has passed
+      // (FUNNEL_ONE_CLICK_TEST_MODE_PASSED=true, default OFF). OFF is
+      // always allowed. setOneClickEnabled enforces this too.
+      if (body.oneClickEnabled && !oneClickTestModePassed()) {
+        return NextResponse.json(
+          {
+            error:
+              "One-click cannot be switched ON until a Paystack test-mode charge has passed. " +
+              "Run the test, then set FUNNEL_ONE_CLICK_TEST_MODE_PASSED=true in the server environment.",
+          },
+          { status: 403 },
+        );
+      }
       await setOneClickEnabled(admin, Boolean(body.oneClickEnabled));
       return NextResponse.json({ ok: true, oneClickEnabled: Boolean(body.oneClickEnabled) });
     }
