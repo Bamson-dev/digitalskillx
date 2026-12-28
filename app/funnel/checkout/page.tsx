@@ -3,7 +3,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
-import { bundlePriceNgn, productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
+import { bundlePriceForProducts, productKey, quotePrice, formatNgn } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -97,7 +97,7 @@ export default async function FunnelCheckoutPage({
       );
     }
     const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
-    const price = bundlePriceNgn(publicTotal);
+    const price = bundlePriceForProducts(unowned);
     void recordFunnelEvent(admin, {
       studentId,
       email: email || null,
@@ -114,7 +114,7 @@ export default async function FunnelCheckoutPage({
           {unowned.map((p) => (
             <li key={productKey(p)} className="flex justify-between gap-3">
               <span>{p.title}</span>
-              <span className="line-through">{formatNgn(p.publicPriceNgn)}</span>
+              {p.fixedPriceNgn ? <span>{formatNgn(p.publicPriceNgn)}</span> : <span className="line-through">{formatNgn(p.publicPriceNgn)}</span>}
             </li>
           ))}
         </ul>
@@ -222,7 +222,13 @@ export default async function FunnelCheckoutPage({
         </div>
       ) : null}
       <p className="mt-4 text-sm text-neutral-700">
-        {quote.priceNgn < quote.publicPriceNgn ? (
+        {product.fixedPriceNgn ? (
+          <span className="flex flex-col">
+            <span className="text-[15px] text-neutral-500">Worth {formatNgn(product.worthNgn ?? 19999)}</span>
+            <span className="text-lg font-bold text-[#C00000]">{formatNgn(4999)}</span>
+            <span>One payment. Yours forever.</span>
+          </span>
+        ) : quote.priceNgn < quote.publicPriceNgn ? (
           <>
             Public price <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>.
             Your {quote.isLaunchPrice ? "launch" : "student"} price is{" "}

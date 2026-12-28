@@ -50,13 +50,13 @@ export function LessonGrandSlamCard({
         publicPriceNgn={publicPriceNgn}
         detailsHref={detailsHref}
         checkoutHref={checkoutHref}
-        eyebrow="Student offer"
+        variant="lesson"
       />
       <button
         type="button"
         onClick={close}
         aria-label="Close this offer"
-        className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200"
+        className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200"
       >
         <X className="h-4 w-4" />
       </button>

@@ -55,6 +55,10 @@ export type FunnelProduct = {
   genericLessonTitles?: number;
   lessonsMissingLength?: number;
   priceUsd?: number;
+  /** Fixed selling price for everyone, no student/launch discount. */
+  fixedPriceNgn?: number;
+  /** Display-only worth figure, never charged, never struck through. */
+  worthNgn?: number;
 };
 
 export function productKey(p: { type: FunnelProductType; id: string }): string {
@@ -115,11 +119,15 @@ export type PriceQuote = {
 
 /** The one place a funnel price is decided. Public buyers pay public. */
 export function quotePrice(
-  product: Pick<FunnelProduct, "publicPriceNgn" | "launchedAt">,
+  product: Pick<FunnelProduct, "publicPriceNgn" | "launchedAt" | "fixedPriceNgn">,
   opts: { isStudent: boolean; now?: Date },
 ): PriceQuote {
   const now = opts.now ?? new Date();
   const pub = Math.max(0, Math.round(product.publicPriceNgn));
+  if (product.fixedPriceNgn && product.fixedPriceNgn > 0) {
+    const fixed = Math.round(product.fixedPriceNgn);
+    return { publicPriceNgn: fixed, priceNgn: fixed, discountPct: 0, isStudentPrice: false, isLaunchPrice: false, launchEndsAt: null };
+  }
   if (!opts.isStudent || pub <= 0) {
     return {
       publicPriceNgn: pub,
@@ -145,6 +153,13 @@ export function quotePrice(
 /** Complete-collection bundle: 50% of the total public price of unowned. */
 export function bundlePriceNgn(unownedPublicTotalNgn: number): number {
   return discountedPriceNgn(unownedPublicTotalNgn, LAUNCH_DISCOUNT_PCT);
+}
+
+/** Bundle: 50% of discountable public total plus fixed-price items at full fixed price. */
+export function bundlePriceForProducts(products: Array<Pick<FunnelProduct,"publicPriceNgn"|"fixedPriceNgn">>): number {
+  const fixed = products.filter(p=>p.fixedPriceNgn).reduce((s,p)=>s+Math.round(p.fixedPriceNgn!),0);
+  const rest = products.filter(p=>!p.fixedPriceNgn).reduce((s,p)=>s+p.publicPriceNgn,0);
+  return fixed + (rest>0 ? bundlePriceNgn(rest) : 0);
 }
 
 // ── Product classification + automatic offer map ─────────────────────
@@ -180,9 +195,10 @@ export function classifyProduct(
 /** Topic tag for lesson offers, from the lesson title. */
 export function lessonTopicTag(lessonTitle: string): string {
   const t = lessonTitle.toLowerCase();
-  if (/agency|client/.test(t)) return "agency";
-  if (/ad\b|ads\b|advertis|campaign|meta|facebook|instagram|pixel|targeting|audience/.test(t)) return "ads";
-  if (/funnel|landing|checkout|sales page|offer/.test(t)) return "funnels";
+  if (/agency|client|certificate|final|congratulations|next step/.test(t)) return "agency";
+  if (/ad cost|cost per|targeting|audience|budget|spend|optimis|optimiz|pixel/.test(t)) return "tools";
+  if (/landing|funnel|checkout|sales page|what to sell|product to sell|offer/.test(t)) return "done_for_you";
+  if (/ad\b|ads\b|advertis|campaign|meta|facebook|instagram/.test(t)) return "ads";
   if (/email|whatsapp|follow/.test(t)) return "email";
   if (/video|creative|content|reel/.test(t)) return "content";
   if (/tool|template|prompt|automation|ai\b/.test(t)) return "tools";
@@ -490,7 +506,9 @@ export function buildFunnelEmailCopy(args: {
   }
 
   paragraphs.push(
-    `The public price of ${title} is ${formatNgn(quote.publicPriceNgn)}. Your student price is ${formatNgn(quote.priceNgn)}. That student price is only for people who have already bought from us, and it is applied automatically when you check out with your student account.`,
+    quote.publicPriceNgn === quote.priceNgn
+      ? `${title} is ${formatNgn(quote.priceNgn)} for everyone. One payment. Yours forever.`
+      : `The public price of ${title} is ${formatNgn(quote.publicPriceNgn)}. Your student price is ${formatNgn(quote.priceNgn)}. That student price is only for people who have already bought from us, and it is applied automatically when you check out with your student account.`,
   );
 
   if (quote.isLaunchPrice && quote.launchEndsAt) {

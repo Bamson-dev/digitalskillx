@@ -5,7 +5,7 @@ import { bootstrapRuntimeSecrets } from "@/lib/bootstrap-runtime-secrets";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
 import { readImpersonation } from "@/lib/impersonation";
 import { isValidStudentEmail } from "@/lib/admin-student-onboarding";
-import { bundlePriceNgn, productKey, quotePrice, type FunnelSurface } from "@/lib/funnel/core";
+import { bundlePriceForProducts, productKey, quotePrice, type FunnelSurface } from "@/lib/funnel/core";
 import {
   ensureFunnelSetup,
   findProduct,
@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "You already own almost everything." }, { status: 400 });
       }
       const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
-      const total = bundlePriceNgn(publicTotal);
+      const total = bundlePriceForProducts(unowned);
       // Split the bundle total across items so revenue attribution adds
       // up to the amount actually charged.
       let allocated = 0;
