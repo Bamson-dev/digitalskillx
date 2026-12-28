@@ -15,7 +15,8 @@ import { readFile } from "node:fs/promises";
 const { formatLetter } = await import("@/lib/email/format-letter");
 const { AGENCY_EMAILS } = await import("@/lib/email/agency-emails-data");
 
-const LINK = "https://digitalskillx.com/agency/?a=AGENCY299&utm_content=e99";
+// Single query param: formatLetter HTML-escapes & to &amp; in hrefs.
+const LINK = "https://digitalskillx.com/agency/?a=AGENCY299";
 const visibleText = (html) =>
   html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
