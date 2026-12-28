@@ -281,7 +281,7 @@ const PROFIT_KIT: GrandSlamOffer = {
   outcomeBullets: [
     "The Ad Cost Cutter to stop paying for ads that don't sell",
     "AI video prompts to create video ad ideas in minutes",
-    "The Buyer Targeting Sheet, so you show ads to the right people",
+    "The Buyer Targeting Sheet, so your ads reach the right people",
     "Clean ad images without paying a designer",
   ],
   problem: ["Running ads is one skill. Running them without wasting money is another. Most people lose money in their first week on the wrong audience, weak images and ads that should have been switched off days earlier."],
@@ -304,7 +304,7 @@ const PROFIT_KIT: GrandSlamOffer = {
     { question: "Can I pay by bank transfer?", answer: "Yes. Pay by card, bank transfer or USSD at checkout." },
     { question: "Is this a monthly payment?", answer: "No. You pay once." },
   ],
-  ps: "Every ad you run without these tools is a guess. Get the Profit Kit at your student price, and make your next naira on ads count.",
+  ps: "Every ad you run without these tools is a guess. Get the Profit Kit for \u20a64,999, and make your next naira on ads count.",
   exactCopy: true,
 };
 

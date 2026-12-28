@@ -1,6 +1,7 @@
 import "server-only";
 import type { DbClient } from "@/lib/db/client";
 import { sanitizeProducts } from "@/lib/funnel/fallback";
+import { realPriceFor } from "@/lib/real-prices";
 import { isMissingRelationError } from "@/lib/schema-guard";
 import { nairaToKobo } from "@/lib/currency";
 import { siteUrl } from "@/lib/org";
@@ -16,7 +17,7 @@ import { isGenericImportModuleTitle, isUnusableLessonTitle } from "@/lib/lesson-
 import { captureCheckoutAttempt } from "@/lib/payment-recovery/hooks";
 import {
   autoMapForProduct,
-  bundlePriceNgn,
+  bundlePriceForProducts,
   emailGapOk,
   isLaunchLive,
   launchEndsAt,
@@ -138,6 +139,7 @@ export async function loadFunnelCatalog(
         if (l.title && !isUnusableLessonTitle(String(l.title))) contents.push(String(l.title));
       }
     }
+    const real = realPriceFor({ id: c.id, title: String(c.title ?? "") });
     products.push({
       type: "course",
       id: c.id,
@@ -145,7 +147,9 @@ export async function loadFunnelCatalog(
       description: c.description ?? "",
       shortDescription: c.short_description ?? "",
       imageUrl: c.thumbnail_url ?? null,
-      publicPriceNgn: Number(c.price_ngn) || 0,
+      publicPriceNgn: real?.publicPriceNgn ?? (Number(c.price_ngn) || 0),
+      fixedPriceNgn: real?.fixedPriceNgn,
+      worthNgn: real?.worthNgn,
       createdAt: c.created_at ?? null,
       categoryName: c.category?.name ?? null,
       tags: Array.isArray(c.tags) ? c.tags.map(String) : [],
@@ -162,6 +166,7 @@ export async function loadFunnelCatalog(
     });
   }
   for (const d of (digitals ?? []) as Array<Record<string, any>>) {
+    const realD = realPriceFor({ id: d.id, title: String(d.title ?? "") });
     products.push({
       type: "digital_product",
       id: d.id,
@@ -169,7 +174,9 @@ export async function loadFunnelCatalog(
       description: d.description ?? "",
       shortDescription: "",
       imageUrl: null,
-      publicPriceNgn: Number(d.price_ngn) || 0,
+      publicPriceNgn: realD?.publicPriceNgn ?? (Number(d.price_ngn) || 0),
+      fixedPriceNgn: realD?.fixedPriceNgn,
+      worthNgn: realD?.worthNgn,
       createdAt: d.created_at ?? null,
       categoryName: null,
       tags: [],
@@ -737,7 +744,7 @@ export async function loadStore(args: {
     isStudent: student,
     bundle:
       student && unowned.length >= 2
-        ? { products: unowned, publicTotalNgn: publicTotal, priceNgn: bundlePriceNgn(publicTotal) }
+        ? { products: unowned, publicTotalNgn: publicTotal, priceNgn: bundlePriceForProducts(unowned) }
         : null,
   };
 }

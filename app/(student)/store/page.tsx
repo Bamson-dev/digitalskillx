@@ -152,7 +152,13 @@ export default async function StudentStorePage() {
                   ) : null}
                   <div className="mt-auto flex items-center justify-between gap-3 pt-2">
                     <p className="text-sm text-neutral-700">
-                      {quote.priceNgn < quote.publicPriceNgn ? (
+                      {product.fixedPriceNgn ? (
+                        <span className="flex flex-col">
+                          <span className="text-[15px] text-neutral-500">Worth {formatNgn(product.worthNgn ?? 19999)}</span>
+                          <span className="text-base font-bold text-[#C00000]">{formatNgn(4999)}</span>
+                          <span className="text-xs">One payment. Yours forever.</span>
+                        </span>
+                      ) : quote.priceNgn < quote.publicPriceNgn ? (
                         <>
                           <span className="line-through">
                             {formatNgn(quote.publicPriceNgn)}

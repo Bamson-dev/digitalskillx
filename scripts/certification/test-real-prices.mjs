@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+/** Deploy-blocking real price check. Fails if registry or student maths drift. */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const core = await import("@/lib/funnel/core");
+const real = await import("@/lib/real-prices");
+const { quotePrice, bundlePriceForProducts, lessonTopicTag } = core;
+
+const kit = real.realPriceFor({ id: "cfc7540d-abe2-4025-aed5-7b8df65942e0", title: "AI Ads Profit Kit" });
+assert.deepEqual(kit, { publicPriceNgn: 4999, fixedPriceNgn: 4999, worthNgn: 19999 });
+for (const isStudent of [true, false]) {
+  const q = quotePrice({ publicPriceNgn: 44999, launchedAt: new Date().toISOString(), fixedPriceNgn: 4999 }, { isStudent });
+  assert.equal(q.priceNgn, 4999); assert.equal(q.publicPriceNgn, 4999); assert.equal(q.discountPct, 0);
+}
+const cases = [[9999,5999],[14999,8999],[15000,8999],[20000,11999],[29999,17999],[39999,23999],[49999,29999]];
+for (const [pub, student] of cases) {
+  assert.equal(quotePrice({ publicPriceNgn: pub, launchedAt: null }, { isStudent: true }).priceNgn, student, `${pub}`);
+  assert.equal(quotePrice({ publicPriceNgn: pub, launchedAt: null }, { isStudent: false }).priceNgn, pub);
+}
+assert.equal(real.realPriceFor({ id: "x", title: "AI Ad Agency Program" }).publicPriceNgn, 29999);
+assert.equal(bundlePriceForProducts([{publicPriceNgn:4999,fixedPriceNgn:4999},{publicPriceNgn:9999}]), 4999 + 4999);
+assert.equal(lessonTopicTag("Ad costs and targeting"), "tools");
+assert.equal(lessonTopicTag("Landing page that sells"), "done_for_you");
+assert.equal(lessonTopicTag("Final lesson and certificate"), "agency");
+const card = await readFile(new URL("../../components/funnel/offer-card.tsx", import.meta.url), "utf8");
+for (const s of ["STUDENT OFFER","Worth","One payment. Yours forever.","See everything inside","Get it now","text-[15px]","#15803D"]) assert.ok(card.includes(s), s);
+assert.ok(!card.includes("26999") && !card.includes("45000"));
+const mig = await readFile(new URL("../../db/migrations/0076_real_prices_clean_titles.sql", import.meta.url), "utf8");
+for (const s of ["price_ngn = 4999","title_cleanup_log","9 Bonuses to Multiply Your Sales","Introduction to the AI Ads Masterclass"]) assert.ok(mig.includes(s), s);
+console.log("real prices ok");

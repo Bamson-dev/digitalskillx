@@ -269,7 +269,13 @@ async function ProductOrImportedPageInner({
         </div>
 
         <section aria-label="Price" className="mt-6 rounded-xl border border-neutral-200 bg-neutral-50 p-5">
-          {quote.priceNgn < quote.publicPriceNgn ? (
+          {product.fixedPriceNgn ? (
+            <div>
+              <p className="text-[15px] text-neutral-500">Worth {formatNgn(product.worthNgn ?? 19999)}</p>
+              <p className="text-2xl font-bold text-[#C00000]">{formatNgn(4999)}</p>
+              <p className="text-sm text-neutral-800">One payment. Yours forever.</p>
+            </div>
+          ) : quote.priceNgn < quote.publicPriceNgn ? (
             <p className="text-base leading-7 text-neutral-800">
               Public price{" "}
               <span className="line-through">{formatNgn(quote.publicPriceNgn)}</span>. Your{" "}
