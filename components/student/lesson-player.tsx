@@ -20,7 +20,11 @@ import { Input } from "@/components/ui/input";
 import { resolveVideo } from "@/lib/video";
 import { YoutubeLessonPlayer } from "@/components/student/youtube-lesson-player";
 import { displayStudentLessonTitle } from "@/lib/lesson-display";
-import { linkifyLessonNotes, shouldShowLessonNotesPanel } from "@/lib/lesson-notes";
+import {
+  linkifyLessonNotes,
+  renderLessonTextHtml,
+  shouldShowLessonNotesPanel,
+} from "@/lib/lesson-notes";
 import { cn } from "@/lib/utils";
 import type { Lesson, Bookmark as BookmarkType } from "@/types/database";
 import { MarkLessonCompleteButton } from "@/components/student/mark-lesson-complete-button";
@@ -79,7 +83,7 @@ export function LessonPlayer({
 
       {shouldShowLessonNotesPanel(lesson.lesson_type, lesson.content_text) ? (
         <div className="px-4 pt-5 sm:px-0 sm:pt-6">
-          <LessonNotesPanel contentText={lesson.content_text ?? ""} />
+          <LessonNotesPanel contentText={lesson.content_text ?? ""} lessonTitle={lessonTitle} />
         </div>
       ) : null}
 
@@ -92,7 +96,9 @@ export function LessonPlayer({
             {lessonTitle}
           </h1>
           {lesson.description ? (
-            <p className="max-w-2xl text-sm leading-relaxed text-neutral-600">{lesson.description}</p>
+            <p className="max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-600">
+              <LessonTextSegments text={lesson.description} lessonTitle={lessonTitle} />
+            </p>
           ) : null}
         </header>
 
@@ -194,7 +200,56 @@ export function LessonPlayer({
   );
 }
 
-function LessonNotesPanel({ contentText }: { contentText: string }) {
+/**
+ * Lesson text with clickable links. Raw Google Drive/Docs URLs render
+ * as download buttons, never as raw URL text; other URLs stay links.
+ */
+function LessonTextSegments({
+  text,
+  lessonTitle,
+}: {
+  text: string;
+  lessonTitle?: string | null;
+}) {
+  return (
+    <>
+      {linkifyLessonNotes(text, { lessonTitle }).map((segment, i) =>
+        segment.type === "download" ? (
+          <a
+            key={i}
+            href={segment.href}
+            target="_blank"
+            rel="noreferrer"
+            className="my-1 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#C00000] px-4 py-2.5 font-bold text-white no-underline hover:bg-[#a30000]"
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            {segment.label}
+          </a>
+        ) : segment.type === "link" ? (
+          <a
+            key={i}
+            href={segment.href}
+            target={segment.href.startsWith("mailto:") ? undefined : "_blank"}
+            rel="noreferrer"
+            className="font-medium text-brand underline underline-offset-2 hover:opacity-80"
+          >
+            {segment.value}
+          </a>
+        ) : (
+          <span key={i}>{segment.value}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+function LessonNotesPanel({
+  contentText,
+  lessonTitle,
+}: {
+  contentText: string;
+  lessonTitle?: string | null;
+}) {
   return (
     <section
       aria-label="Lesson notes"
@@ -204,21 +259,7 @@ function LessonNotesPanel({ contentText }: { contentText: string }) {
         Lesson notes
       </h2>
       <div className="mt-2 select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-700 dark:text-neutral-200">
-        {linkifyLessonNotes(contentText).map((segment, i) =>
-          segment.type === "link" ? (
-            <a
-              key={i}
-              href={segment.href}
-              target={segment.href.startsWith("mailto:") ? undefined : "_blank"}
-              rel="noreferrer"
-              className="font-medium text-brand underline underline-offset-2 hover:opacity-80"
-            >
-              {segment.value}
-            </a>
-          ) : (
-            <span key={i}>{segment.value}</span>
-          ),
-        )}
+        <LessonTextSegments text={contentText} lessonTitle={lessonTitle} />
       </div>
     </section>
   );
@@ -295,7 +336,11 @@ function LessonContent({
       return (
         <article
           className="prose prose-neutral max-w-none border-y border-neutral-200 bg-white px-4 py-6 prose-p:text-neutral-700 sm:border sm:px-6"
-          dangerouslySetInnerHTML={{ __html: lesson.content_text ?? "<p>No content yet.</p>" }}
+          dangerouslySetInnerHTML={{
+            __html: renderLessonTextHtml(lesson.content_text ?? "<p>No content yet.</p>", {
+              lessonTitle,
+            }),
+          }}
         />
       );
     case "slides":
