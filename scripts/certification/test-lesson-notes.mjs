@@ -20,6 +20,7 @@ async function test(name, fn) {
     console.log(`ok  ${name}`);
   } catch (err) {
     console.error(`FAIL ${name}`);
+    console.log(`::error::test-lesson-notes ${name}: ${String(err?.message ?? err).slice(0, 400)}`);
     console.error(err);
     process.exitCode = 1;
   }
