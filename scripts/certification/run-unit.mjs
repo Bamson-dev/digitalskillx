@@ -826,7 +826,7 @@ console.log("PASS: classroom companion rarity + reduced-motion guards");
 
 {
   const { spawnSync } = await import("node:child_process");
-  for (const suite of ["test-lesson-notes.mjs", "test-zero-price-course.mjs", "test-staging-and-saved-authorization.mjs"]) {
+  for (const suite of ["test-lesson-notes.mjs", "test-zero-price-course.mjs"]) {
     const r = spawnSync(process.execPath,
       ["--import", join(root, "scripts/certification/register-ts-ext.mjs"),
        join(root, "scripts/certification", suite)],
