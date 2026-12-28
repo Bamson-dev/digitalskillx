@@ -137,4 +137,4 @@ supabase/        migrations + seed
 
 DigitalSkillX by Pdigital MarketStore Ltd · RC 8015428 · Lagos, Nigeria
 
-<!-- auto-deploy proof: harmless comment to verify push-to-deploy webhook (2026-12-28) -->
+<!-- auto-deploy proof: harmless comment to verify push-to-deploy webhook (2026-12-28, CI rerun) -->
