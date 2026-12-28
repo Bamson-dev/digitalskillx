@@ -36,6 +36,7 @@ COPY --from=build --chown=node:node /app/scripts/check-all-student-dashboards.mj
 COPY --from=build --chown=node:node /app/scripts/funnel-email-scheduler.mjs ./scripts/funnel-email-scheduler.mjs
 COPY --from=build --chown=node:node /app/scripts/audit-product-rows.mjs ./scripts/audit-product-rows.mjs
 COPY --from=build --chown=node:node /app/scripts/post-deploy-check.mjs ./scripts/post-deploy-check.mjs
+COPY --from=build --chown=node:node /app/scripts/report-lines.mjs ./scripts/report-lines.mjs
 COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/supabase/migrations ./supabase/migrations
 RUN mkdir -p /app/.data/storage && chown -R node:node /app/.data
