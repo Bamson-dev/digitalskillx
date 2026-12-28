@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { requireStudent } from "@/lib/auth";
 import { getStudentEnrolledCourses } from "@/lib/student-enrollments";
 import { CourseMediaImage } from "@/components/marketplace/course-media-image";
+import { freeCourseLabel } from "@/lib/free-course";
 
 export const metadata: Metadata = { title: "My Courses" };
 
@@ -70,7 +71,14 @@ export default async function StudentCoursesPage() {
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-neutral-900">{course.title}</p>
+                    <p className="truncate font-medium text-neutral-900">
+                      {course.title}
+                      {freeCourseLabel(course) ? (
+                        <span className="ml-2 inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 align-middle text-[11px] font-bold text-green-900">
+                          {freeCourseLabel(course)}
+                        </span>
+                      ) : null}
+                    </p>
                     {course.is_coming_soon ? (
                       <p className="mt-0.5 text-xs text-neutral-500">Coming soon</p>
                     ) : course.short_description || course.description ? (

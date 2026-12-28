@@ -44,6 +44,9 @@ import {
   PROMO_BASE_DAILY_CAP,
 } from "@/lib/grow/core";
 import { runtimeEnv } from "@/lib/runtime-env";
+import { captureSavedAuthorizationWithDeps } from "@/lib/funnel/saved-authorization";
+import { secureLog } from "@/lib/secure-log";
+import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
 
 export type FunnelSettings = {
   oneClickEnabled: boolean;
@@ -566,8 +569,8 @@ export async function initializeFunnelCheckout(args: {
   callbackPath: string;
 }): Promise<{ authorizationUrl: string; reference: string; totalNgn: number }> {
   const { admin } = args;
-  if (!(await paystackConfigured())) {
-    throw new Error("Paystack is not configured. Save the Paystack secret key in Admin settings.");
+  if (isStagingServer() || !(await paystackConfigured())) {
+    throw new Error(STAGING_PAYMENTS_OFF_MESSAGE);
   }
   const totalNgn = args.items.reduce((s, i) => s + i.priceNgn, 0);
   if (totalNgn <= 0 || !args.items.length) throw new Error("Nothing to pay for.");
@@ -668,6 +671,13 @@ export function funnelCheckoutCookie(reference: string, email: string) {
 /**
  * Capture the reusable card authorization from a verified payment so a
  * later upsell can offer one-click. Stored server-side only.
+ *
+ * The payment is re-verified with Paystack here; only a verified
+ * successful, reusable card authorization is saved (transfer/USSD and
+ * non-reusable authorizations are skipped). The upsert is idempotent on
+ * student_id, so webhook retries converge on one row. Every outcome is
+ * logged with reference and channel only, never card data or secrets.
+ * Capturing never enables one-click charging, which stays default OFF.
  */
 export async function captureSavedAuthorization(
   admin: DbClient,
@@ -675,28 +685,25 @@ export async function captureSavedAuthorization(
   studentId: string | null,
   email: string,
 ): Promise<{ last4: string | null; reusable: boolean }> {
-  try {
-    const verified = await verifyTransaction(reference);
-    const auth = verified?.authorization;
-    if (!auth?.authorization_code) return { last4: null, reusable: false };
-    if (studentId && auth.reusable) {
-      await admin.from("funnel_saved_authorizations").upsert(
-        {
-          student_id: studentId,
-          email: email.toLowerCase(),
-          authorization_code: auth.authorization_code,
-          last4: auth.last4 ?? null,
-          reusable: Boolean(auth.reusable),
-          channel: auth.channel ?? null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "student_id" },
-      );
-    }
-    return { last4: auth.last4 ?? null, reusable: Boolean(auth.reusable) };
-  } catch {
-    return { last4: null, reusable: false };
-  }
+  const result = await captureSavedAuthorizationWithDeps({
+    reference,
+    studentId,
+    email,
+    verify: (ref) => verifyTransaction(ref),
+    upsert: async (row) => {
+      const { error } = await admin
+        .from("funnel_saved_authorizations")
+        .upsert(row, { onConflict: "student_id" });
+      return { error };
+    },
+    log: (level, outcome, meta) => {
+      secureLog(level, "funnel/saved-authorization", outcome, {
+        reference: meta.reference,
+        channel: meta.channel,
+      });
+    },
+  });
+  return { last4: result.last4, reusable: result.reusable };
 }
 
 export async function loadSavedAuthorization(
@@ -823,7 +830,9 @@ export async function loadStore(args: {
     }
   }
   const products = orderStoreProducts({ catalog, ownedKeys, bestMatchKeys });
-  const unowned = catalog.filter((p) => !ownedKeys.has(productKey(p)));
+  // Bundle counts sellable products only; zero-price ("Free") courses
+  // are excluded even if one reaches the catalog.
+  const unowned = products.filter((p) => !ownedKeys.has(productKey(p)));
   const publicTotal = unowned.reduce((s, p) => s + p.publicPriceNgn, 0);
   return {
     products,
