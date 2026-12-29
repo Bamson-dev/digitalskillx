@@ -27,7 +27,7 @@ export const runtime = "nodejs";
 
 const REFERENCE_RE = /^[A-Za-z0-9._-]{4,128}$/;
 
-type Outcome = "in" | "unconfirmed" | "missing_reference";
+type Outcome = "in" | "alert_only" | "unconfirmed" | "missing_reference";
 
 async function checkPayment(reference: string): Promise<Outcome> {
   await bootstrapRuntimeSecrets();
@@ -71,6 +71,12 @@ async function checkPayment(reference: string): Promise<Outcome> {
     return "unconfirmed";
   }
 
+  // Alert-only sale (Done-For-You Business): recorded and the owner is
+  // alerted for manual fulfilment. No course access was granted, so this
+  // is not an access auto-fix and the buyer must not be told to check
+  // email for login details.
+  if (result.alertOnly) return "alert_only";
+
   // This net granted the access (webhook missed it): record it per-net and
   // notify the owner, exactly like the backfill cron does.
   if (!result.alreadyFulfilled) {
@@ -112,7 +118,19 @@ export default async function PaymentReturnPage({
       </header>
 
       <div className="mx-auto max-w-2xl px-4 py-14 sm:py-16">
-        {outcome === "in" ? (
+        {outcome === "alert_only" ? (
+          <>
+            <p className="text-sm font-semibold text-brand">Payment confirmed</p>
+            <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-neutral-950">
+              You&apos;re in. We will reach out to get your setup started.
+            </h1>
+            <p className="mt-3 max-w-lg text-sm leading-relaxed text-neutral-600">
+              We have confirmed your payment. This offer is set up for you by
+              hand, so there is no course login to wait for. Keep an eye on
+              your email and WhatsApp for the next step.
+            </p>
+          </>
+        ) : outcome === "in" ? (
           <>
             <p className="text-sm font-semibold text-brand">Payment confirmed</p>
             <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-neutral-950">

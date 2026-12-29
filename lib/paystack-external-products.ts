@@ -569,6 +569,13 @@ export function identifyPaystackExternalProduct(input: IdentityInput): PaystackE
   if (!identity) return null;
   const { meta, amountMatches, namedProducts } = identity;
 
+  // Another brand sharing this Paystack account (LeadThur payments now
+  // reach this endpoint directly and are forwarded raw): metadata that
+  // claims a foreign product is never ours to enrol, whatever the page
+  // name or amount happens to match. LeadThur's signed handoff remains
+  // the only path by which a LeadThur-routed sale enrols here.
+  if (isForeignPaystackPayment(meta)) return null;
+
   if (namedProducts.length > 1) {
     // Price variants of ONE course (Agency ₦29,999 / ₦39,999) share a title
     // and slug, so evidence names both. The exact amount paid is then the

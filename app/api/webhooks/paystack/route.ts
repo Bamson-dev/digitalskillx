@@ -14,6 +14,11 @@ import {
 } from "@/lib/paystack-external-products";
 import { isLeadthurHandoffRequest } from "@/lib/leadthur-handoff";
 import { handleLeadthurHandoffRequest } from "@/lib/leadthur-handoff-handler";
+import {
+  forwardPaystackWebhookToLeadthur,
+  isForwardedPaystackWebhook,
+  isLeadthurWebhookForwardConfigured,
+} from "@/lib/leadthur-webhook-forward";
 import { ensurePurchaseEnrollment } from "@/lib/purchase";
 import { trackNativeCoursePurchase } from "@/lib/native-purchase-tracking";
 import { rateLimitedResponse } from "@/lib/api-rate-limit";
@@ -75,13 +80,91 @@ async function captureNativeSavedAuthorization(
   }
 }
 
+/**
+ * Health probe for the access-safety scheduler's 10-minute webhook check
+ * (and any external uptime monitor). Cheap and unauthenticated: it only
+ * proves this endpoint is reachable and whether LeadThur forwarding is
+ * configured. It never touches the database or Paystack.
+ */
+export async function GET() {
+  return NextResponse.json({
+    ok: true,
+    service: "paystack-webhook",
+    leadthurForwardConfigured: isLeadthurWebhookForwardConfigured(),
+    timestamp: new Date().toISOString(),
+  });
+}
+
+/**
+ * The single Paystack webhook endpoint for both brands on 207. A genuine
+ * Paystack delivery (valid HMAC, not a LeadThur handoff, not already
+ * forwarded) is forwarded raw to LeadThur in parallel with
+ * DigitalSkillX's own handling below, so neither brand waits on the
+ * other. If forwarding is configured and LeadThur does not accept the
+ * event, the answer is 502 (unless DigitalSkillX handling already
+ * failed) so Paystack redelivers; both sides are idempotent, so
+ * redelivery can only complete the missing half.
+ */
 export async function POST(request: NextRequest) {
+  const rawBody = await request.text();
+  const signature = request.headers.get("x-paystack-signature");
+
+  let forward: ReturnType<typeof forwardPaystackWebhookToLeadthur> | null = null;
+  if (
+    signature &&
+    !isLeadthurHandoffRequest(request.headers) &&
+    !isForwardedPaystackWebhook(request.headers) &&
+    isLeadthurWebhookForwardConfigured()
+  ) {
+    await bootstrapRuntimeSecrets();
+    // Only a signature-verified event is relayed: this endpoint must
+    // never become an open relay into LeadThur's internal address.
+    if (await verifyWebhookSignature(rawBody, signature)) {
+      let eventName: string | null = null;
+      let reference: string | null = null;
+      try {
+        const parsed = JSON.parse(rawBody) as {
+          event?: unknown;
+          data?: { reference?: unknown };
+        };
+        eventName = typeof parsed.event === "string" ? parsed.event : null;
+        reference = typeof parsed.data?.reference === "string" ? parsed.data.reference : null;
+      } catch {
+        // Unparseable bodies are rejected by the handler below; the raw
+        // bytes are still LeadThur's to judge with its own parser.
+      }
+      forward = forwardPaystackWebhookToLeadthur({
+        rawBody,
+        signature,
+        event: eventName,
+        reference,
+      });
+    }
+  }
+
+  const response = await handlePaystackPost(request, rawBody);
+  if (forward) {
+    const forwarded = await forward;
+    if (!forwarded.ok && response.ok) {
+      secureLog("error", "webhooks/paystack", "leadthur_forward_failed_redelivery_requested", {
+        status: forwarded.status,
+        error: forwarded.error,
+      });
+      return NextResponse.json(
+        { error: "LeadThur webhook forward failed; redeliver" },
+        { status: 502 },
+      );
+    }
+  }
+  return response;
+}
+
+async function handlePaystackPost(request: NextRequest, rawBody: string) {
   await bootstrapRuntimeSecrets();
 
   const limited = await rateLimitedResponse(request, "webhooks-paystack", 200);
   if (limited) return limited;
 
-  const rawBody = await request.text();
   const admin = await createAdminClientAsync();
 
   if (isLeadthurHandoffRequest(request.headers)) {
