@@ -125,6 +125,17 @@ export async function runManualTrackPurchase(
     };
   }
 
+  // Alert-only fulfilment (no course enrolment) has null course/student.
+  // Manual tracking always targets a course product, so treat that as an
+  // enrollment failure instead of tracking a purchase with no access.
+  if (!enrolled.courseId || !enrolled.studentId) {
+    return {
+      ok: false,
+      stage: "enrollment",
+      error: "Enrollment failed: payment was recorded without course access.",
+    };
+  }
+
   let trackingFailed = false;
   let trackingWarning: string | undefined;
   try {
