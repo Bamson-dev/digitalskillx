@@ -219,18 +219,52 @@ await check("A3. only one product may use the amount-only fallback", () => {
 
 await check("A4. keys, slugs and course IDs are unique across the catalog", () => {
   const list = products.PAYSTACK_EXTERNAL_PRODUCTS;
-  for (const field of ["key", "paymentPageSlug"]) {
-    assert.equal(new Set(list.map((p) => p[field])).size, list.length, field);
+  assert.equal(new Set(list.map((p) => p.key)).size, list.length, "key");
+  // A slug may be shared only by price variants of ONE course (Agency
+  // ₦29,999 / ₦39,999 share slug, title and course; the exact amount paid
+  // disambiguates). An empty slug means the shop slug is unknown and
+  // identification needs title/metadata evidence (standalone Profit Kit).
+  const bySlug = new Map();
+  for (const p of list) {
+    if (!p.paymentPageSlug) continue;
+    bySlug.set(p.paymentPageSlug, [...(bySlug.get(p.paymentPageSlug) ?? []), p]);
+  }
+  for (const [slug, group] of bySlug) {
+    // A slug held by a single product needs no course check here (the
+    // alert-only Done-For-You Business legitimately has no course); only a
+    // SHARED slug must belong to same-course price variants.
+    if (group.length > 1) {
+      assert.ok(
+        group.every((p) => p.defaultCourseId !== "" && p.defaultCourseId === group[0].defaultCourseId),
+        `slug ${slug} is shared only by same-course price variants`,
+      );
+    }
+    assert.equal(
+      new Set(group.map((p) => p.expectedAmountKobo)).size,
+      group.length,
+      `slug ${slug} variants have distinct prices`,
+    );
   }
   // A bundle product intentionally shares its primary course with the standalone
-  // product (the Masterclass is the bundle's primary course). Every non-bundle
-  // product must still map to a distinct course.
+  // product (the Masterclass is the bundle's primary course), and same-course
+  // price variants share theirs. Every other non-bundle product must still map
+  // to a distinct course; an empty course is only for alert-only products
+  // (Done-For-You Business: recorded + owner-alerted, never enrolled).
   const standalone = list.filter((p) => !(p.additionalCourseIds?.length));
-  assert.equal(
-    new Set(standalone.map((p) => p.defaultCourseId)).size,
-    standalone.length,
-    "defaultCourseId",
-  );
+  for (const p of standalone) {
+    if (p.defaultCourseId === "") assert.equal(p.alertOnly, true, `${p.key} has no course`);
+  }
+  const byCourse = new Map();
+  for (const p of standalone) {
+    if (!p.defaultCourseId) continue;
+    byCourse.set(p.defaultCourseId, [...(byCourse.get(p.defaultCourseId) ?? []), p]);
+  }
+  for (const [courseId, group] of byCourse) {
+    assert.ok(
+      group.every((p) => p.title === group[0].title),
+      `course ${courseId} is shared only by same-title price variants`,
+    );
+  }
 });
 
 await check("A5. identification by page slug, product key, referrer URL and title", () => {
@@ -264,6 +298,16 @@ await check("A7. wrong amount, wrong currency, failed status and foreign metadat
   assert.equal(identify({ status: "failed", page: { slug: "ai-ads-masterclass" } }), null);
   assert.equal(identify({ status: "abandoned", page: { slug: "ai-ads-masterclass" } }), null);
   assert.equal(identify({ metadata: { source: "leadthur" } }), null);
+  // Foreign-brand metadata wins even when page name + amount match a
+  // DigitalSkillX product (LeadThur payments reach this endpoint directly
+  // and are forwarded raw; they must never enrol here).
+  assert.equal(
+    identify({
+      metadata: { product: "leadthur", source: "leadthur_checkout" },
+      page: { slug: "ai-ads-masterclass", name: "AI Ads Automation Masterclass" },
+    }),
+    null,
+  );
 });
 
 await check("A8. course ID override is per product and optional", () => {

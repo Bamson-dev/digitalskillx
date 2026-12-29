@@ -403,4 +403,121 @@ await check("30. successful complete flow wiring", () => {
   assert.equal(products.configuredExternalCourseId(validated.product), PRODUCT.defaultCourseId);
 });
 
+// --- DigitalSkillX -> LeadThur raw Paystack forwarding (one webhook, 207) ---
+const forward = await import(ts("lib/leadthur-webhook-forward.ts"));
+
+await check("31. forward preserves raw body and Paystack signature", async () => {
+  const rawBody = JSON.stringify({ event: "charge.success", data: { reference: "T_fwd" } });
+  let seen = null;
+  const result = await forward.forwardPaystackWebhookToLeadthur(
+    { rawBody, signature: "abc123signature", event: "charge.success", reference: "T_fwd" },
+    {
+      url: "http://leadthur-backend:4000/webhooks/paystack",
+      fetchImpl: async (url, init) => {
+        seen = { url: String(url), init };
+        return { ok: true, status: 200 };
+      },
+      sleepImpl: async () => undefined,
+    },
+  );
+  assert.equal(result.configured, true);
+  assert.equal(result.ok, true);
+  assert.equal(seen.url, "http://leadthur-backend:4000/webhooks/paystack");
+  assert.equal(seen.init.method, "POST");
+  assert.equal(seen.init.body, rawBody, "raw bytes forwarded unchanged");
+  assert.equal(seen.init.headers["x-paystack-signature"], "abc123signature");
+  assert.equal(
+    seen.init.headers[forward.LEADTHUR_FORWARD_FROM_HEADER],
+    forward.LEADTHUR_FORWARD_FROM_VALUE,
+  );
+});
+
+await check("32. forward retries once on 5xx/network, not on 4xx", async () => {
+  let calls = 0;
+  const recovered = await forward.forwardPaystackWebhookToLeadthur(
+    { rawBody: "{}", signature: "sig" },
+    {
+      url: "http://127.0.0.1:4000/hook",
+      fetchImpl: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("ECONNREFUSED");
+        return { ok: true, status: 200 };
+      },
+      sleepImpl: async () => undefined,
+    },
+  );
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.attempts, 2);
+
+  calls = 0;
+  const rejected = await forward.forwardPaystackWebhookToLeadthur(
+    { rawBody: "{}", signature: "sig" },
+    {
+      url: "http://127.0.0.1:4000/hook",
+      fetchImpl: async () => {
+        calls += 1;
+        return { ok: false, status: 401 };
+      },
+      sleepImpl: async () => undefined,
+    },
+  );
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 401);
+  assert.equal(calls, 1, "4xx is not retried in-process; Paystack redelivery is the outer retry");
+
+  const down = await forward.forwardPaystackWebhookToLeadthur(
+    { rawBody: "{}", signature: "sig" },
+    {
+      url: "http://127.0.0.1:4000/hook",
+      fetchImpl: async () => ({ ok: false, status: 522 }),
+      sleepImpl: async () => undefined,
+    },
+  );
+  assert.equal(down.ok, false);
+  assert.equal(down.attempts, 2);
+});
+
+await check("33. unconfigured or looping forward target is off, never an error", async () => {
+  for (const url of ["", "not-a-url", "ftp://leadthur/hook", "https://www.digitalskillx.com/api/webhooks/paystack"]) {
+    assert.equal(forward.leadthurPaystackWebhookUrl(url), null, url);
+    const result = await forward.forwardPaystackWebhookToLeadthur(
+      { rawBody: "{}", signature: "sig" },
+      {
+        url,
+        fetchImpl: async () => {
+          throw new Error("must not be called");
+        },
+      },
+    );
+    assert.deepEqual(
+      { configured: result.configured, ok: result.ok },
+      { configured: false, ok: true },
+    );
+  }
+  assert.ok(forward.leadthurPaystackWebhookUrl("http://leadthur-backend:4000/hook"));
+});
+
+await check("34. webhook route forwards only verified, non-handoff, non-forwarded events", () => {
+  const route = read("app/api/webhooks/paystack/route.ts");
+  assert.match(route, /forwardPaystackWebhookToLeadthur/);
+  assert.match(route, /isForwardedPaystackWebhook\(request\.headers\)/);
+  assert.match(route, /!isLeadthurHandoffRequest\(request\.headers\)/);
+  assert.match(route, /verifyWebhookSignature\(rawBody, signature\)/);
+  assert.match(route, /status: 502/, "failed forward asks Paystack to redeliver");
+  assert.match(route, /export async function GET\(\)/, "health probe for the scheduler");
+  assert.match(route, /leadthurForwardConfigured/);
+});
+
+await check("35. scheduler health-checks the webhook every ten minutes and emails the owner", () => {
+  const scheduler = read("scripts/access-safety-scheduler.mjs");
+  assert.match(scheduler, /HEALTH_INTERVAL_MS = 10 \* 60 \* 1000/);
+  assert.match(scheduler, /LEADTHUR_PAYSTACK_WEBHOOK_URL/);
+  assert.match(scheduler, /LEADTHUR_HEALTH_URL/);
+  assert.match(scheduler, /Bamzonline01@gmail\.com/);
+  assert.match(scheduler, /api\.resend\.com\/emails/);
+  const envExample = read(".env.example");
+  assert.match(envExample, /LEADTHUR_PAYSTACK_WEBHOOK_URL=/);
+  assert.match(envExample, /LEADTHUR_HEALTH_URL=/);
+});
+
 console.log(`\nPASS: Leadthur Paystack handoff certification (${passed} checks)`);

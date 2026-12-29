@@ -32,6 +32,8 @@ const RUNTIME_KEYS = [
   "RESEND_WEBHOOK_SECRET",
   "PAYMENT_RECOVERY_ENABLED",
   "CRON_SECRET",
+  "LEADTHUR_PAYSTACK_WEBHOOK_URL",
+  "LEADTHUR_HEALTH_URL",
 ];
 
 function readEnv(name) {
@@ -292,10 +294,12 @@ async function main() {
   let scheduler = null;
   let purchaseScheduler = null;
   let funnelScheduler = null;
+  let accessScheduler = null;
   let stopping = false;
   let restartScheduled = false;
   let purchaseRestartScheduled = false;
   let funnelRestartScheduled = false;
+  let accessRestartScheduled = false;
 
   const stopChild = (child, signal = "SIGTERM") => {
     if (child && child.exitCode === null && child.signalCode === null) child.kill(signal);
@@ -400,6 +404,41 @@ async function main() {
 
   if (process.env.NODE_ENV === "production") startFunnelScheduler();
 
+  // Access safety net runs unconditionally in production: every five
+  // minutes it backfills Paystack payments from the last 48 hours that
+  // missed webhook fulfilment (nightly 02:00 Lagos: 30 days), so a paid
+  // buyer is enrolled and emailed access without waiting for a manual
+  // check. The scheduler itself no-ops without DATABASE_URL/CRON_SECRET.
+  const startAccessScheduler = () => {
+    if (stopping || app.exitCode !== null || app.signalCode !== null) return;
+    accessScheduler = spawn(process.execPath, [join(root, "scripts/access-safety-scheduler.mjs")], {
+      cwd: root,
+      env: process.env,
+      stdio: "inherit",
+    });
+    const scheduleAccessRestart = () => {
+      if (stopping || accessRestartScheduled || app.exitCode !== null || app.signalCode !== null) return;
+      accessRestartScheduled = true;
+      console.error("[digitalskillx] Access safety scheduler stopped; restarting it in 10 seconds");
+      setTimeout(() => {
+        accessRestartScheduled = false;
+        startAccessScheduler();
+      }, 10_000).unref();
+    };
+    accessScheduler.on("error", (err) => {
+      console.error("[digitalskillx] Could not start access safety scheduler:", err.message);
+      scheduleAccessRestart();
+    });
+    accessScheduler.on("exit", (code) => {
+      if (!stopping && app.exitCode === null && app.signalCode === null) {
+        console.error("[digitalskillx] Access safety scheduler exited with code " + (code ?? "unknown"));
+        scheduleAccessRestart();
+      }
+    });
+  };
+
+  if (process.env.NODE_ENV === "production") startAccessScheduler();
+
   const finish = (code, signal) => {
     stopping = true;
     if (signal) {
@@ -413,6 +452,7 @@ async function main() {
   app.on("exit", (code, signal) => {
     stopChild(purchaseScheduler);
     stopChild(funnelScheduler);
+    stopChild(accessScheduler);
     if (scheduler && scheduler.exitCode === null && scheduler.signalCode === null) {
       stopChild(scheduler);
       scheduler.once("exit", () => finish(code, signal));
@@ -428,6 +468,7 @@ async function main() {
       stopChild(scheduler, signal);
       stopChild(purchaseScheduler, signal);
       stopChild(funnelScheduler, signal);
+      stopChild(accessScheduler, signal);
       stopChild(app, signal);
     });
   }

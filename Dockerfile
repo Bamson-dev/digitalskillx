@@ -26,6 +26,7 @@ COPY --from=build --chown=node:node /app/scripts/start.mjs ./scripts/start.mjs
 COPY --from=build --chown=node:node /app/scripts/payment-recovery-bootstrap.mjs ./scripts/payment-recovery-bootstrap.mjs
 COPY --from=build --chown=node:node /app/scripts/payment-recovery-scheduler.mjs ./scripts/payment-recovery-scheduler.mjs
 COPY --from=build --chown=node:node /app/scripts/purchase-email-scheduler.mjs ./scripts/purchase-email-scheduler.mjs
+COPY --from=build --chown=node:node /app/scripts/access-safety-scheduler.mjs ./scripts/access-safety-scheduler.mjs
 COPY --from=build --chown=node:node /app/scripts/runtime-env-preload.cjs ./scripts/runtime-env-preload.cjs
 COPY --from=build --chown=node:node /app/scripts/db-migrate.mjs ./scripts/db-migrate.mjs
 COPY --from=build --chown=node:node /app/scripts/payment-recovery-correct-false-paid.mjs ./scripts/payment-recovery-correct-false-paid.mjs

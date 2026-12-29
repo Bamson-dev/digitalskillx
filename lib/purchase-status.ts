@@ -49,7 +49,9 @@ export type PurchaseFulfillment =
   | "email_failed"
   | "fulfillment_failed"
   | "awaiting_course_publish"
-  | "attribution_required";
+  | "attribution_required"
+  | "unmatched"
+  | "no_enrolment";
 
 export type PurchaseStatusResponse = {
   /** paid: verified and enrolled. pending: not confirmed yet. failed: Paystack reported failure. */

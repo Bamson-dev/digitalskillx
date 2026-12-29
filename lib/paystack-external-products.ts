@@ -6,7 +6,14 @@ export type PaystackExternalProduct = {
   key: string;
   title: string;
   titleAliases: readonly string[];
+  /** Course granted on payment. Empty only for alert-only products (no enrolment). */
   defaultCourseId: string;
+  /**
+   * Alert-only product: a verified payment is recorded and the owner is
+   * alerted for manual fulfilment. The buyer is NEVER course-enrolled,
+   * emailed course access, or tracked as a course Purchase.
+   */
+  alertOnly?: boolean;
   /**
    * Extra courses granted on top of the primary (defaultCourseId) course — bundle
    * products only. The primary course owns the transaction row, the amount check
@@ -16,8 +23,9 @@ export type PaystackExternalProduct = {
   expectedAmountKobo: number;
   expectedAmountNgn: number;
   currency: "NGN";
+  /** Empty when the shop slug is unknown; identification then needs title/metadata evidence. */
   paymentPageUrl: string;
-  /** Canonical Paystack shop slug (path after /pay/). */
+  /** Canonical Paystack shop slug (path after /pay/). Empty when unknown. */
   paymentPageSlug: string;
   /** Alternate shop slugs that fulfill the same course. */
   paymentPageSlugAliases: readonly string[];
@@ -119,11 +127,106 @@ export const AI_AD_AGENCY_PROGRAM_PRODUCT: PaystackExternalProduct = {
   metaPixelId: "1043090941844015",
 };
 
+/**
+ * Same Agency course at the ₦39,999 price the aimoneycode /ai-ad-agency/
+ * page still charges. It deliberately shares the Agency title and shop slug
+ * with the ₦29,999 entry: identification disambiguates same-course variants
+ * by the exact amount paid, and only by that.
+ */
+export const AI_AD_AGENCY_PROGRAM_39999_PRODUCT: PaystackExternalProduct = {
+  key: "ai-ad-agency-program-39999",
+  title: "AI Ad Agency Program",
+  titleAliases: ["AI Ad Agency Program"],
+  defaultCourseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  expectedAmountKobo: 3_999_900,
+  expectedAmountNgn: 39_999,
+  currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/ai-ad-agency-program",
+  paymentPageSlug: "ai-ad-agency-program",
+  paymentPageSlugAliases: ["ai-ad-agency-program"],
+  successRedirectUrl: "https://www.digitalskillx.com/course/928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
+export const DONE_FOR_YOU_VAULT_PRODUCT: PaystackExternalProduct = {
+  key: "done-for-you-vault",
+  title: "The Done-For-You Sales Vault",
+  titleAliases: [
+    "The Done-For-You Sales Vault",
+    "Done-For-You Sales Vault",
+    "Done For You Sales Vault",
+  ],
+  defaultCourseId: "dd37c19c-2f01-4be2-b7bb-5723b6188cc7",
+  expectedAmountKobo: 999_900,
+  expectedAmountNgn: 9_999,
+  currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/done-for-you-vault",
+  paymentPageSlug: "done-for-you-vault",
+  paymentPageSlugAliases: ["done-for-you-vault"],
+  successRedirectUrl: "https://www.digitalskillx.com/course/dd37c19c-2f01-4be2-b7bb-5723b6188cc7",
+  // Slug, metadata or title evidence is required. Never amount alone: a bare
+  // ₦9,999 payment could belong to another page at the same price.
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
+/**
+ * Standalone Profit Kit. The shop slug is unknown, so identification rests
+ * on title evidence (the payment page name) plus the exact ₦4,999 amount,
+ * or on explicit product_key metadata. The bundle title contains this
+ * title; the longest-match rule keeps bundle payments on the bundle.
+ */
+export const AI_ADS_PROFIT_KIT_PRODUCT: PaystackExternalProduct = {
+  key: "ai-ads-profit-kit",
+  title: "AI Ads Profit Kit",
+  titleAliases: ["AI Ads Profit Kit", "The AI Ads Profit Kit"],
+  defaultCourseId: "cfc7540d-abe2-4025-aed5-7b8df65942e0",
+  expectedAmountKobo: 499_900,
+  expectedAmountNgn: 4_999,
+  currency: "NGN",
+  paymentPageUrl: "",
+  paymentPageSlug: "",
+  paymentPageSlugAliases: [],
+  successRedirectUrl: "https://www.digitalskillx.com/course/cfc7540d-abe2-4025-aed5-7b8df65942e0",
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
+/**
+ * Done-For-You Digital Product Business (₦200,000, manual 14-day setup).
+ * Alert-only: the payment is recorded as no-enrolment and the owner is
+ * alerted to fulfil it by hand. It must never enrol the buyer in a course,
+ * send course access, enter payment recovery, or fire a course Purchase.
+ */
+export const DONE_FOR_YOU_BUSINESS_PRODUCT: PaystackExternalProduct = {
+  key: "done-for-you-business",
+  title: "Done-For-You Digital Product Business",
+  titleAliases: [
+    "Done-For-You Digital Product Business",
+    "Done For You Digital Product Business",
+  ],
+  defaultCourseId: "",
+  alertOnly: true,
+  expectedAmountKobo: 20_000_000,
+  expectedAmountNgn: 200_000,
+  currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/done-for-you-business",
+  paymentPageSlug: "done-for-you-business",
+  paymentPageSlugAliases: ["done-for-you-business"],
+  successRedirectUrl: "",
+  allowAmountOnlyFallback: false,
+};
+
 export const PAYSTACK_EXTERNAL_PRODUCTS: readonly PaystackExternalProduct[] = [
   BUILD_SOFTWARE_WITH_AI_PRODUCT,
   AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT,
   AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT,
   AI_AD_AGENCY_PROGRAM_PRODUCT,
+  AI_AD_AGENCY_PROGRAM_39999_PRODUCT,
+  DONE_FOR_YOU_VAULT_PRODUCT,
+  AI_ADS_PROFIT_KIT_PRODUCT,
+  DONE_FOR_YOU_BUSINESS_PRODUCT,
 ];
 
 export type PaystackChargePayload = {
@@ -150,7 +253,7 @@ export type PaystackChargePayload = {
 
 function productSlugs(product: PaystackExternalProduct): string[] {
   const slugs = [product.paymentPageSlug, ...product.paymentPageSlugAliases];
-  return [...new Set(slugs.map((s) => s.toLowerCase()))];
+  return [...new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))];
 }
 
 function metadataString(meta: Record<string, unknown> | undefined, key: string): string | null {
@@ -330,17 +433,31 @@ function metadataClaimsForeignProduct(
   return false;
 }
 
+/**
+ * Name matching ignores punctuation and spacing, so a new payment page
+ * named "Done For You Sales Vault" or "AI Ads Profit Kit!" still clearly
+ * names its product. Words themselves must match exactly and in order.
+ */
+function normalizeName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 function titleEvidenceScore(values: string[], product: PaystackExternalProduct): EvidenceScore | null {
   let score: EvidenceScore | null = null;
-  const title = product.title.toLowerCase();
+  const title = normalizeName(product.title);
   for (const value of values) {
-    const lower = value.toLowerCase();
-    if (lower.includes(title)) {
+    const normalizedValue = normalizeName(value);
+    if (!normalizedValue) continue;
+    if (normalizedValue.includes(title)) {
       score = betterScore(score, { tier: 2, length: title.length });
     }
     for (const alias of product.titleAliases) {
-      const normalized = alias.toLowerCase();
-      if (normalized.length >= 12 && lower.includes(normalized)) {
+      const normalized = normalizeName(alias);
+      if (normalized.length >= 12 && normalizedValue.includes(normalized)) {
         score = betterScore(score, { tier: 2, length: normalized.length });
       }
     }
@@ -368,7 +485,6 @@ function resolveIdentity(input: IdentityInput): ResolvedIdentity | null {
   const amountMatches = PAYSTACK_EXTERNAL_PRODUCTS.filter((product) =>
     amountAndCurrencyMatchProduct(input.verified.amount, input.verified.currency, product),
   );
-  if (amountMatches.length === 0) return null;
 
   const meta = {
     ...(input.webhookData?.metadata ?? {}),
@@ -453,7 +569,35 @@ export function identifyPaystackExternalProduct(input: IdentityInput): PaystackE
   if (!identity) return null;
   const { meta, amountMatches, namedProducts } = identity;
 
-  if (namedProducts.length > 1) return null;
+  // Another brand sharing this Paystack account (LeadThur payments now
+  // reach this endpoint directly and are forwarded raw): metadata that
+  // claims a foreign product is never ours to enrol, whatever the page
+  // name or amount happens to match. LeadThur's signed handoff remains
+  // the only path by which a LeadThur-routed sale enrols here.
+  if (isForeignPaystackPayment(meta)) return null;
+
+  if (namedProducts.length > 1) {
+    // Price variants of ONE course (Agency ₦29,999 / ₦39,999) share a title
+    // and slug, so evidence names both. The exact amount paid is then the
+    // only difference and safely picks the variant. Evidence naming two
+    // different grants is still a conflict and fails closed: the Masterclass
+    // and its Profit Kit bundle share a primary course, but the bundle grants
+    // an extra course, so exact evidence for each must never resolve by amount.
+    const grantedCourseIds = (product: PaystackExternalProduct) =>
+      [product.defaultCourseId, ...(product.additionalCourseIds ?? [])].sort().join(",");
+    const sameCourse =
+      namedProducts[0].defaultCourseId !== "" &&
+      namedProducts.every(
+        (product) =>
+          grantedCourseIds(product) === grantedCourseIds(namedProducts[0]) &&
+          Boolean(product.alertOnly) === Boolean(namedProducts[0].alertOnly),
+      );
+    if (sameCourse) {
+      const byAmount = namedProducts.filter((product) => amountMatches.includes(product));
+      if (byAmount.length === 1) return byAmount[0];
+    }
+    return null;
+  }
   if (namedProducts.length === 1) {
     return amountMatches.includes(namedProducts[0]) ? namedProducts[0] : null;
   }
@@ -498,6 +642,93 @@ export function unattributedAmountCandidates(input: IdentityInput): PaystackExte
   return identity.amountMatches;
 }
 
+/** Brands sharing this Paystack account whose payments are never ours to fulfil or alert on. */
+const FOREIGN_MARKERS = [
+  "leadthur",
+  "leadrush",
+  "lead_thur",
+  "leadpilot",
+  "prospectpilot",
+  "wellnessxpress",
+];
+
+export function isForeignPaystackPayment(
+  meta: Record<string, unknown> | undefined,
+): boolean {
+  const markers = [
+    metadataString(meta, "product_key"),
+    metadataString(meta, "product"),
+    metadataString(meta, "source"),
+    metadataString(meta, "brand"),
+  ]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => value.toLowerCase());
+  return markers.some((marker) =>
+    FOREIGN_MARKERS.some((foreign) => marker.includes(foreign)),
+  );
+}
+
+export type UnmatchedPaystackReason =
+  | "foreign_product"
+  | "conflicting_evidence"
+  | "named_product_amount_mismatch"
+  | "no_product_evidence"
+  | "unknown_amount";
+
+export type UnmatchedPaystackClassification = {
+  reason: UnmatchedPaystackReason;
+  /** Catalog products whose exact price was paid (amount evidence only). */
+  candidateProductKeys: string[];
+  /** Catalog products named by slug/title/metadata evidence. */
+  namedProductKeys: string[];
+  /** Payment page slug/name as reported, for the owner alert. */
+  pageSlug: string | null;
+  pageName: string | null;
+};
+
+/**
+ * Classify a verified successful payment that identification could not map
+ * to a catalog product, so the caller can record it and alert the owner in
+ * the same run instead of dropping it. Returns null when the payment is not
+ * a verified success or when it DOES identify (nothing is unmatched then).
+ * A new payment page whose name clearly matches one product title at that
+ * product's exact price identifies through the normal path and never lands
+ * here; anything less clear is classified, recorded and alerted, never
+ * enrolled on a guess.
+ */
+export function classifyUnmatchedPaystackPayment(
+  input: IdentityInput,
+): UnmatchedPaystackClassification | null {
+  const identity = resolveIdentity(input);
+  if (!identity) return null;
+  if (identifyPaystackExternalProduct(input)) return null;
+
+  const pageSlug =
+    input.webhookData?.page?.slug ?? input.verified.page?.slug ?? null;
+  const pageName =
+    input.webhookData?.page?.name ?? input.verified.page?.name ?? null;
+  const base = {
+    candidateProductKeys: identity.amountMatches.map((product) => product.key),
+    namedProductKeys: identity.namedProducts.map((product) => product.key),
+    pageSlug,
+    pageName,
+  };
+
+  if (isForeignPaystackPayment(identity.meta)) {
+    return { ...base, reason: "foreign_product" };
+  }
+  if (identity.namedProducts.length > 1) {
+    return { ...base, reason: "conflicting_evidence" };
+  }
+  if (identity.namedProducts.length === 1) {
+    return { ...base, reason: "named_product_amount_mismatch" };
+  }
+  if (identity.amountMatches.length > 0) {
+    return { ...base, reason: "no_product_evidence" };
+  }
+  return { ...base, reason: "unknown_amount" };
+}
+
 export function configuredExternalCourseId(product: PaystackExternalProduct): string {
   if (product.key === BUILD_SOFTWARE_WITH_AI_PRODUCT.key) {
     const override = process.env.PAYSTACK_AIAPP_COURSE_ID?.trim();
@@ -523,7 +754,9 @@ export type ExternalFulfillmentStatus =
   | "email_failed"
   | "fulfillment_failed"
   | "awaiting_course_publish"
-  | "attribution_required";
+  | "attribution_required"
+  | "unmatched"
+  | "no_enrolment";
 
 export type ExternalPaystackData = {
   source: "paystack_payment_page" | "leadthur-paystack-router";

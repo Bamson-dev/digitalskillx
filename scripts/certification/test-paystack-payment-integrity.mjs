@@ -14,13 +14,19 @@ const ts = (rel) => pathToFileURL(join(root, rel)).href;
 
 const products = await import(ts("lib/paystack-external-products.ts"));
 const { fulfillPaystackExternalCharge } = await import(ts("lib/paystack-external-fulfillment.ts"));
-const { reconcileHeldExternalPayments } = await import(ts("lib/paystack-external-refulfill.ts"));
+const { reconcileHeldExternalPayments, selectBackfillCandidates } = await import(
+  ts("lib/paystack-external-refulfill.ts")
+);
 
 const MASTER = products.AI_ADS_AUTOMATION_MASTERCLASS_PRODUCT;
 const SOFTWARE = products.BUILD_SOFTWARE_WITH_AI_PRODUCT;
 const BUNDLE = products.AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT;
+const KIT = products.AI_ADS_PROFIT_KIT_PRODUCT;
 const KIT_COURSE_ID = BUNDLE.additionalCourseIds[0];
 const AGENCY = products.AI_AD_AGENCY_PROGRAM_PRODUCT;
+const AGENCY_39999 = products.AI_AD_AGENCY_PROGRAM_39999_PRODUCT;
+const VAULT = products.DONE_FOR_YOU_VAULT_PRODUCT;
+const DFY = products.DONE_FOR_YOU_BUSINESS_PRODUCT;
 
 // ---------------------------------------------------------------------------
 // In-memory Supabase fake. Each operation yields first so concurrent callers interleave.
@@ -32,6 +38,7 @@ function createFakeAdmin(seed) {
     courses: [...(seed.courses ?? [])],
     enrollments: [],
     profiles: [],
+    unmatched_paystack_payments: [],
   };
   let idCounter = 0;
   const stats = { insertConflicts: 0 };
@@ -84,6 +91,16 @@ function createFakeAdmin(seed) {
             return { data: null, error: { message: "duplicate key value", code: "23505" } };
           }
           incoming.id = `en_${++idCounter}`;
+        }
+        if (table === "unmatched_paystack_payments") {
+          if (rows.some((r) => r.reference === incoming.reference)) {
+            return { data: null, error: { message: "duplicate key value", code: "23505" } };
+          }
+          incoming.id = `um_${++idCounter}`;
+          incoming.created_at = new Date().toISOString();
+          incoming.retry_count = incoming.retry_count ?? 0;
+          incoming.alert_count = incoming.alert_count ?? 0;
+          incoming.owner_alerted_at = incoming.owner_alerted_at ?? null;
         }
         rows.push(incoming);
         return { data: state.wantRows ? [incoming] : null, error: null };
@@ -146,9 +163,10 @@ function harness({ masterVisibility = "published", softwareVisibility = "publish
       { id: KIT_COURSE_ID, title: "AI Ads Profit Kit", visibility: "draft" },
       // The AI Ad Agency Program course is Published in production.
       { id: AGENCY.defaultCourseId, title: AGENCY.title, visibility: "published" },
+      { id: VAULT.defaultCourseId, title: VAULT.title, visibility: "published" },
     ],
   });
-  const calls = { enroll: 0, email: 0, track: 0, createStudent: 0, verify: 0, enrollCourses: [], emailCourses: [] };
+  const calls = { enroll: 0, email: 0, track: 0, createStudent: 0, verify: 0, enrollCourses: [], emailCourses: [], alerts: [] };
   let enrollFailures = failEnrollOnce ? 1 : 0;
   let emailBroken = emailFails;
   const studentsByEmail = new Map();
@@ -184,6 +202,7 @@ function harness({ masterVisibility = "published", softwareVisibility = "publish
     },
     trackPurchase: async () => { calls.track += 1; return { stape: "skipped", meta: "sent", errors: [] }; },
     audit: async () => undefined,
+    alertOwner: async (input) => { calls.alerts.push(input); return true; },
   };
   return { admin, deps, calls, fixEmail() { emailBroken = false; } };
 }
@@ -954,6 +973,218 @@ await test("agency: identification also works from the raw page slug alone", asy
     h.admin.tables.enrollments.map((e) => e.course_id),
     [AGENCY.defaultCourseId],
   );
+});
+
+// ---------------------------------------------------------------------------
+// Slice A: expanded catalog (Vault, standalone Profit Kit, Agency ₦39,999
+// variant, alert-only Done-For-You), unmatched record + owner alert +
+// retry, and new-page auto-match by clear name + exact amount.
+const chargeFor = (h, reference, product, overrides = {}) =>
+  fulfillPaystackExternalCharge({
+    reference,
+    webhookEvent: "charge.success",
+    verifiedOverride: {
+      status: "success",
+      reference,
+      amount: product.expectedAmountKobo,
+      currency: "NGN",
+      metadata: {},
+      customer: { email: "buyer@example.com", first_name: "Ada", last_name: "Obi" },
+      page: null,
+      plan: null,
+      ...overrides,
+    },
+    admin: h.admin,
+    deps: h.deps,
+  });
+
+await test("vault: a ₦9,999 done-for-you-vault payment enrols ONLY the Vault course", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_vault_1", VAULT, {
+    metadata: { referrer: "https://paystack.shop/pay/done-for-you-vault" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, VAULT.key);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [VAULT.defaultCourseId]);
+  assert.equal(h.calls.track, 1);
+  assert.equal(h.calls.alerts.length, 0);
+});
+
+await test("profit kit: a ₦4,999 payment page named AI Ads Profit Kit enrols ONLY the Kit (title evidence, no slug)", async () => {
+  const h = harness();
+  h.admin.tables.courses.find((c) => c.id === KIT_COURSE_ID).visibility = "published";
+  const result = await chargeFor(h, "ref_kit_1", KIT, {
+    page: { slug: "some-new-kit-page", name: "AI Ads Profit Kit" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, KIT.key);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [KIT_COURSE_ID]);
+  assert.equal(h.calls.track, 1);
+});
+
+await test("agency variant: ₦39,999 with the agency slug enrols the same Agency course; ₦29,999 still does", async () => {
+  const h = harness();
+  const variant = await chargeFor(h, "ref_agency_39999", AGENCY_39999, {
+    metadata: { referrer: "https://paystack.shop/pay/ai-ad-agency-program" },
+  });
+  assert.equal(variant.ok, true);
+  assert.equal(variant.productKey, AGENCY_39999.key);
+  assert.equal(variant.courseId, AGENCY.defaultCourseId);
+  const standard = await agencyCharge(h, "ref_agency_29999_again", {
+    customer: { email: "second@example.com" },
+  });
+  assert.equal(standard.ok, true);
+  assert.equal(standard.productKey, AGENCY.key);
+  assert.equal(h.admin.tables.enrollments.length, 2);
+  assert.ok(h.admin.tables.enrollments.every((e) => e.course_id === AGENCY.defaultCourseId));
+});
+
+await test("agency variant: ₦39,999 identified by page name + amount on a new page", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_agency_name_39999", AGENCY_39999, {
+    page: { slug: "agency-offer-january", name: "AI Ad Agency Program" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, AGENCY_39999.key);
+});
+
+await test("done-for-you: a ₦200,000 payment is recorded no-enrolment and owner-alerted, never enrolled", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_dfy_1", DFY, {
+    metadata: { referrer: "https://paystack.shop/pay/done-for-you-business" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.alertOnly, true);
+  assert.equal(result.courseId, null);
+  assert.equal(result.studentId, null);
+  noSideEffects(h);
+  assert.equal(h.admin.tables.transactions.length, 0, "no course transaction row");
+  assert.equal(h.admin.tables.unmatched_paystack_payments.length, 1);
+  const row = h.admin.tables.unmatched_paystack_payments[0];
+  assert.equal(row.status, "no_enrolment");
+  assert.equal(row.product_key, DFY.key);
+  assert.equal(row.amount_kobo, 20_000_000);
+  assert.equal(h.calls.alerts.length, 1, "owner alerted in the same run");
+  assert.equal(h.calls.alerts[0].status, "no_enrolment");
+  // Redelivery: still one record, no second alert inside 24h, still no enrolment.
+  const again = await chargeFor(h, "ref_dfy_1", DFY, {
+    metadata: { referrer: "https://paystack.shop/pay/done-for-you-business" },
+  });
+  assert.equal(again.ok, true);
+  assert.equal(h.admin.tables.unmatched_paystack_payments.length, 1);
+  assert.equal(h.calls.alerts.length, 1);
+  noSideEffects(h);
+});
+
+await test("new page auto-match: unknown slug with a clear product name and exact amount enrols", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_new_page_vault", VAULT, {
+    page: { slug: "vault-january-offer", name: "Done For You Sales Vault" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, VAULT.key);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [VAULT.defaultCourseId]);
+});
+
+await test("unclear new page: name matches one product but amount matches another is recorded + alerted, never enrolled", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_unclear_page", BUNDLE, {
+    page: { slug: "kit-special", name: "AI Ads Profit Kit" },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.unmatched, true);
+  noSideEffects(h);
+  assert.equal(h.admin.tables.unmatched_paystack_payments.length, 1);
+  assert.equal(h.admin.tables.unmatched_paystack_payments[0].status, "unmatched");
+  assert.equal(h.admin.tables.unmatched_paystack_payments[0].reason, "named_product_amount_mismatch");
+  assert.equal(h.calls.alerts.length, 1);
+});
+
+await test("unknown amount and name: recorded + owner-alerted in the same run, retried on reconcile", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_unknown_7777", VAULT, {
+    amount: 777_700,
+    page: { slug: "mystery-page", name: "Mystery Offer" },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.unmatched, true);
+  noSideEffects(h);
+  const row = h.admin.tables.unmatched_paystack_payments[0];
+  assert.equal(row.reason, "unknown_amount");
+  assert.equal(row.page_slug, "mystery-page");
+  assert.equal(h.calls.alerts.length, 1);
+  // Reconcile retries it; still unmatched, so it stays open with no new alert inside 24h.
+  let retries = 0;
+  const reconciled = await reconcileHeldExternalPayments({
+    admin: h.admin,
+    reconcile: async (reference) => {
+      retries += 1;
+      return chargeFor(h, reference, VAULT, {
+        amount: 777_700,
+        page: { slug: "mystery-page", name: "Mystery Offer" },
+      }).then((r) => ({ ok: r.ok === true, reference }));
+    },
+  });
+  assert.equal(retries, 1);
+  assert.equal(reconciled.unmatchedRetried, 1);
+  assert.equal(reconciled.unmatchedResolved, 0);
+  assert.equal(h.admin.tables.unmatched_paystack_payments[0].status, "unmatched");
+  assert.equal(h.admin.tables.unmatched_paystack_payments[0].retry_count, 1);
+  assert.equal(h.calls.alerts.length, 1, "re-alert is capped at once per 24h");
+});
+
+await test("unmatched retry resolves once the payment can be matched and enrolled", async () => {
+  const h = harness();
+  const first = await chargeFor(h, "ref_vault_no_evidence", VAULT, { metadata: {}, page: null });
+  assert.equal(first.ok, false);
+  assert.equal(h.admin.tables.unmatched_paystack_payments.length, 1);
+  noSideEffects(h);
+  const reconciled = await reconcileHeldExternalPayments({
+    admin: h.admin,
+    reconcile: async (reference) => {
+      const r = await chargeFor(h, reference, VAULT, {
+        page: { slug: "done-for-you-vault", name: "The Done-For-You Sales Vault" },
+      });
+      return { ok: r.ok === true, reference };
+    },
+  });
+  assert.equal(reconciled.unmatchedResolved, 1);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [VAULT.defaultCourseId]);
+  assert.equal(h.admin.tables.unmatched_paystack_payments[0].status, "resolved");
+});
+
+await test("foreign-brand payment is neither recorded nor alerted", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_leadthur_1", VAULT, {
+    amount: 5_000_000,
+    metadata: { product: "leadthur", source: "leadthur_checkout" },
+  });
+  assert.equal(result.handled, false);
+  noSideEffects(h);
+  assert.equal(h.admin.tables.unmatched_paystack_payments.length, 0);
+  assert.equal(h.calls.alerts.length, 0);
+});
+
+await test("backfill selection: catalog amounts first, unknown charges included, settled/native/no-enrolment skipped", async () => {
+  const rows = [
+    { reference: "r_unknown", status: "success", amount: 777_700, currency: "NGN" },
+    { reference: "r_vault", status: "success", amount: VAULT.expectedAmountKobo, currency: "NGN" },
+    { reference: "r_settled", status: "success", amount: MASTER.expectedAmountKobo, currency: "NGN" },
+    { reference: "r_native", status: "success", amount: 1_234_500, currency: "NGN" },
+    { reference: "r_dfy_done", status: "success", amount: DFY.expectedAmountKobo, currency: "NGN" },
+    { reference: "r_foreign", status: "success", amount: 5_000_000, currency: "NGN", metadata: { product: "leadthur" } },
+    { reference: "r_failed", status: "failed", amount: VAULT.expectedAmountKobo, currency: "NGN" },
+  ];
+  const existing = [
+    {
+      reference: "r_settled",
+      status: "success",
+      paystack_data: { source: "paystack_payment_page", product_key: MASTER.key, fulfillment_status: "email_sent" },
+    },
+    { reference: "r_native", status: "pending", paystack_data: { checkout_email: "buyer@example.com" } },
+  ];
+  const picked = selectBackfillCandidates(rows, existing, new Set(["r_dfy_done"]), 10);
+  assert.deepEqual(picked.map((r) => r.reference), ["r_vault", "r_unknown"]);
 });
 
 // ---------------------------------------------------------------------------

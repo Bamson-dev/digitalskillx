@@ -4,11 +4,17 @@ import {
   PAYSTACK_EXTERNAL_PRODUCTS,
   amountAndCurrencyMatchProduct,
   configuredExternalCourseId,
+  isForeignPaystackPayment,
   readExternalPaystackData,
   resolveExternalProductByKey,
 } from "@/lib/paystack-external-products";
 import { getPaystackSecretKey } from "@/lib/env-paystack";
 import { verifyTransaction, type VerifiedTransaction } from "@/lib/paystack";
+import {
+  listOpenUnmatchedPaystackPayments,
+  recordUnmatchedPaystackPayment,
+  resolveUnmatchedPaystackPayment,
+} from "@/lib/paystack-unmatched-payments";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
 import { secureLog } from "@/lib/secure-log";
 
@@ -141,6 +147,7 @@ export async function refulfillPaystackExternalByReference(
       status: result.status,
       reference: result.reference,
       permanent: result.permanent,
+      unmatched: result.unmatched ?? false,
     };
   }
 
@@ -151,6 +158,7 @@ export async function refulfillPaystackExternalByReference(
     productKey: result.productKey,
     courseId: result.courseId,
     studentId: result.studentId,
+    alertOnly: "alertOnly" in result ? result.alertOnly : false,
     customerEmail: verified.customer?.email ?? verified.metadata?.buyer_email ?? null,
   };
 }
@@ -167,9 +175,67 @@ type PaystackListRow = {
   plan?: { name?: string; plan_code?: string } | null;
 };
 
+export type BackfillExistingRow = {
+  reference: string;
+  status: string;
+  paystack_data: unknown;
+};
+
 /**
- * Find recent successful Paystack charges for the AI Payment Page amount and fulfill any
- * that are missing enrollment/email.
+ * Pick which scanned successful charges this run processes. Catalog-amount
+ * charges go first so known buyers are never starved by unknown ones, but
+ * every other successful charge is also processed: identification either
+ * maps it (a new payment page whose name + amount clearly match a product)
+ * or records it as unmatched and alerts the owner in the same run.
+ * Skipped: settled rows, payments held for attribution/publish (reconcile
+ * owns those), native-checkout rows (the native flow owns those), and
+ * references already recorded as no-enrolment/resolved.
+ */
+export function selectBackfillCandidates(
+  rows: PaystackListRow[],
+  existing: BackfillExistingRow[],
+  skipReferences: ReadonlySet<string>,
+  limit: number,
+): PaystackListRow[] {
+  const settled = new Set<string>();
+  for (const row of existing) {
+    const meta = readExternalPaystackData(row.paystack_data);
+    if (
+      row.status === "success" ||
+      meta?.fulfillment_status === "attribution_required" ||
+      meta?.fulfillment_status === "awaiting_course_publish" ||
+      // A transaction row with no external marker belongs to the native
+      // checkout flow, never to Payment Page fulfilment.
+      !meta
+    ) {
+      settled.add(row.reference);
+    }
+  }
+  const successful = rows.filter(
+    (row) =>
+      row.status === "success" &&
+      Boolean(row.reference) &&
+      !settled.has(String(row.reference)) &&
+      !skipReferences.has(String(row.reference)) &&
+      // Another brand sharing this Paystack account: never ours, and it
+      // must not consume this run's processing slots.
+      !isForeignPaystackPayment(row.metadata),
+  );
+  const catalogAmount = (row: PaystackListRow) =>
+    PAYSTACK_EXTERNAL_PRODUCTS.some((product) =>
+      amountAndCurrencyMatchProduct(row.amount, row.currency, product),
+    );
+  return [
+    ...successful.filter(catalogAmount),
+    ...successful.filter((row) => !catalogAmount(row)),
+  ].slice(0, limit);
+}
+
+/**
+ * Find recent successful Paystack charges and fulfill any that are missing
+ * enrollment/email. Charges that map to no catalog product are recorded
+ * as unmatched and owner-alerted within this run, then retried on later
+ * runs (here while recent, and from the unmatched table after that).
  */
 export async function backfillRecentAiAppPayments(params?: {
   perPage?: number;
@@ -177,12 +243,23 @@ export async function backfillRecentAiAppPayments(params?: {
   forceEmail?: boolean;
   /** Total successful transactions to scan across pages (default 500). */
   maxScan?: number;
+  /**
+   * Only consider payments paid at or after this instant (the access safety
+   * scheduler's 48h / nightly 30d windows). Sent to Paystack as the list
+   * `from` filter and re-checked locally against paid_at, so a payment
+   * outside the window is never fulfilled by a windowed run.
+   */
+  since?: Date;
 }) {
   const admin = await createAdminClientAsync();
   const secret = await getPaystackSecretKey(admin);
   const perPage = Math.min(Math.max(params?.perPage ?? 50, 1), 100);
   const limit = Math.min(Math.max(params?.limit ?? 10, 1), 25);
-  const maxScan = Math.min(Math.max(params?.maxScan ?? 500, perPage), 1000);
+  const maxScan = Math.min(Math.max(params?.maxScan ?? 500, perPage), 2000);
+  const sinceMs =
+    params?.since instanceof Date && Number.isFinite(params.since.getTime())
+      ? params.since.getTime()
+      : null;
 
   // Paginate the successful-transaction list instead of only reading the
   // first page: on busy days (or after an outage) a payment older than the
@@ -195,14 +272,17 @@ export async function backfillRecentAiAppPayments(params?: {
     const timer = setTimeout(() => controller.abort(), 15_000);
     let json: { status?: boolean; data?: PaystackListRow[]; message?: string };
     try {
-      const res = await fetch(
-        `https://api.paystack.co/transaction?status=success&perPage=${perPage}&page=${page}`,
-        {
-          headers: { Authorization: `Bearer ${secret}` },
-          signal: controller.signal,
-          cache: "no-store",
-        },
-      );
+      const listParams = new URLSearchParams({
+        status: "success",
+        perPage: String(perPage),
+        page: String(page),
+      });
+      if (sinceMs !== null) listParams.set("from", new Date(sinceMs).toISOString());
+      const res = await fetch(`https://api.paystack.co/transaction?${listParams.toString()}`, {
+        headers: { Authorization: `Bearer ${secret}` },
+        signal: controller.signal,
+        cache: "no-store",
+      });
       json = (await res.json()) as {
         status?: boolean;
         data?: PaystackListRow[];
@@ -233,40 +313,61 @@ export async function backfillRecentAiAppPayments(params?: {
       scannedRows.push(row);
     }
     if (json.data.length < perPage || scannedRows.length >= maxScan) break;
+    // The list is newest-first: once a page ends before the window start,
+    // later pages are older still. (Belt and braces if `from` is ignored.)
+    if (sinceMs !== null) {
+      const oldestPaidMs = Date.parse(String(json.data[json.data.length - 1]?.paid_at ?? ""));
+      if (Number.isFinite(oldestPaidMs) && oldestPaidMs < sinceMs) break;
+    }
   }
   const json = { status: true, data: scannedRows.slice(0, maxScan) };
 
-  const matching = json.data.filter(
-    (row) =>
-      row.status === "success" &&
-      Boolean(row.reference) &&
-      PAYSTACK_EXTERNAL_PRODUCTS.some((product) =>
-        amountAndCurrencyMatchProduct(row.amount, row.currency, product),
-      ),
+  const paidAtMs = (row: PaystackListRow) => {
+    const parsed = Date.parse(String(row.paid_at ?? ""));
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const inWindow = json.data.filter((row) => {
+    if (row.status !== "success" || !row.reference) return false;
+    // Local window re-check: a parseable paid_at before the window start is
+    // out, whatever the list endpoint returned. Rows without paid_at were
+    // already bounded by the `from` filter above.
+    const paidMs = paidAtMs(row);
+    return !(sinceMs !== null && paidMs !== null && paidMs < sinceMs);
+  });
+  const matching = inWindow.filter((row) =>
+    PAYSTACK_EXTERNAL_PRODUCTS.some((product) =>
+      amountAndCurrencyMatchProduct(row.amount, row.currency, product),
+    ),
   );
+  // Webhook-silence input: matched payments Paystack took in the last 6h.
+  const sixHoursAgoMs = Date.now() - 6 * 60 * 60 * 1000;
+  const matchedLast6h = matching.filter((row) => {
+    const paidMs = paidAtMs(row);
+    return paidMs !== null && paidMs >= sixHoursAgoMs;
+  }).length;
 
-  // Skip payments that are already settled or waiting for an operator or a publish.
-  const settled = new Set<string>();
-  if (matching.length) {
+  // Existing transaction rows for everything scanned, plus references
+  // already recorded as no-enrolment/resolved, decide what is skipped.
+  // Open unmatched references stay in: this run retries their matching.
+  const existing: BackfillExistingRow[] = [];
+  const skipReferences = new Set<string>();
+  const scannedRefs = inWindow.map((row) => String(row.reference));
+  for (let i = 0; i < scannedRefs.length; i += 200) {
+    const chunk = scannedRefs.slice(i, i + 200);
     const { data: rows } = await admin
       .from("transactions")
       .select("reference, status, paystack_data")
-      .in(
-        "reference",
-        matching.map((row) => String(row.reference)),
-      );
-    for (const row of rows ?? []) {
-      const meta = readExternalPaystackData(row.paystack_data);
-      if (
-        row.status === "success" ||
-        meta?.fulfillment_status === "attribution_required" ||
-        meta?.fulfillment_status === "awaiting_course_publish"
-      ) {
-        settled.add(row.reference);
-      }
-    }
+      .in("reference", chunk);
+    existing.push(...((rows ?? []) as BackfillExistingRow[]));
+    // Table added in migration 0078; not in the generated Database types yet.
+    const { data: unmatchedRows } = await (admin as { from: (table: string) => any })
+      .from("unmatched_paystack_payments")
+      .select("reference, status")
+      .in("reference", chunk)
+      .in("status", ["no_enrolment", "resolved"]);
+    for (const row of unmatchedRows ?? []) skipReferences.add(row.reference);
   }
-  const candidates = matching.filter((row) => !settled.has(String(row.reference))).slice(0, limit);
+  const candidates = selectBackfillCandidates(inWindow, existing, skipReferences, limit);
 
   const results: Array<Record<string, unknown>> = [];
   for (const row of candidates) {
@@ -297,6 +398,10 @@ export async function backfillRecentAiAppPayments(params?: {
     ok: true as const,
     scanned: json.data.length,
     matchedAmount: matching.length,
+    matchedLast6h,
+    unmatchedRecorded: results.filter((row) => row.unmatched === true).length,
+    alertOnly: results.filter((row) => row.alertOnly === true).length,
+    windowStart: sinceMs !== null ? new Date(sinceMs).toISOString() : null,
     results,
   };
 }
@@ -396,6 +501,46 @@ export async function reconcileHeldExternalPayments(params?: {
     if (outcome.ok === true) purchaseSent += 1;
   }
 
+  // Retry open unmatched payments: re-verify with Paystack and re-run
+  // identification, so a catalog/page fix enrols the buyer without an
+  // operator. Still-unmatched payments are re-recorded (retry count up,
+  // owner re-alerted at most once per 24h). No-enrolment sales are never
+  // enrolled here; they only re-alert on the same 24h cadence.
+  let unmatchedRetried = 0;
+  let unmatchedResolved = 0;
+  let noEnrolmentAlerts = 0;
+  const openUnmatched = await listOpenUnmatchedPaystackPayments(admin, limit);
+  for (const row of openUnmatched) {
+    try {
+      if (row.status === "no_enrolment") {
+        const recorded = await recordUnmatchedPaystackPayment(admin, {
+          reference: row.reference,
+          status: "no_enrolment",
+          reason: "alert_only_product",
+          productKey: row.product_key,
+          amountKobo: Number(row.amount_kobo),
+          currency: row.currency,
+          customerEmail: row.customer_email,
+          pageSlug: row.page_slug,
+          pageName: row.page_name,
+        });
+        if (recorded.alerted) noEnrolmentAlerts += 1;
+        continue;
+      }
+      unmatchedRetried += 1;
+      const outcome = await reconcile(row.reference, { trackPurchase: true });
+      if (outcome.ok === true) {
+        unmatchedResolved += 1;
+        await resolveUnmatchedPaystackPayment(admin, row.reference);
+      }
+    } catch (err) {
+      secureLog("error", "paystack/reconcile", "unmatched_retry_failed", {
+        reference: row.reference,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   secureLog("info", "paystack/reconcile", "done", {
     fulfilled: results.filter((r) => r.ok === true).length,
     failed: results.filter((r) => r.ok !== true).length,
@@ -404,6 +549,18 @@ export async function reconcileHeldExternalPayments(params?: {
     lookupFailed,
     purchaseOwedChecked: (owed.data ?? []).length,
     purchaseOwedOk: purchaseSent,
+    unmatchedRetried,
+    unmatchedResolved,
+    noEnrolmentAlerts,
   });
-  return { ok: true as const, results, stillDraft, unattributed, lookupFailed };
+  return {
+    ok: true as const,
+    results,
+    stillDraft,
+    unattributed,
+    lookupFailed,
+    unmatchedRetried,
+    unmatchedResolved,
+    noEnrolmentAlerts,
+  };
 }

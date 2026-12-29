@@ -10,6 +10,7 @@ import { siteUrl } from "@/lib/org";
 import { secureLog } from "@/lib/secure-log";
 import {
   BUILD_SOFTWARE_WITH_AI_PRODUCT,
+  classifyUnmatchedPaystackPayment,
   configuredExternalCourseId,
   identifyPaystackExternalProduct,
   readExternalPaystackData,
@@ -22,6 +23,12 @@ import {
   type PaystackChargePayload,
   PAYSTACK_EXTERNAL_PRODUCTS,
 } from "@/lib/paystack-external-products";
+import {
+  recordUnmatchedPaystackPayment,
+  resolveUnmatchedPaystackPayment,
+  sendUnmatchedOwnerAlert,
+  type UnmatchedOwnerAlert,
+} from "@/lib/paystack-unmatched-payments";
 import { sendPaystackCourseAccessEmail } from "@/lib/system-email-triggers";
 import { trackExternalPurchase } from "@/lib/purchase-tracking";
 import { verifyTransaction, type VerifiedTransaction } from "@/lib/paystack";
@@ -59,12 +66,25 @@ export type ExternalFulfillmentResult =
       studentId: string;
     }
   | {
+      /** Alert-only sale (e.g. Done-For-You Business): recorded + owner alerted, never enrolled. */
+      handled: true;
+      ok: true;
+      reference: string;
+      alreadyFulfilled?: boolean;
+      productKey: string;
+      alertOnly: true;
+      courseId: null;
+      studentId: null;
+    }
+  | {
       handled: true;
       ok: false;
       reference: string;
       error: string;
       permanent?: boolean;
       status: number;
+      /** Recorded in unmatched_paystack_payments and owner-alerted. */
+      unmatched?: boolean;
     };
 
 function buyerNameFromCharge(data: PaystackChargePayload | null, verifiedCustomer?: VerifiedTransactionCustomer) {
@@ -350,6 +370,7 @@ export type ExternalFulfillmentDeps = {
   sendAccessEmail: typeof sendAccessEmail;
   trackPurchase: typeof trackExternalPurchase;
   audit: typeof logAudit;
+  alertOwner: UnmatchedOwnerAlert;
 };
 
 const defaultDeps: ExternalFulfillmentDeps = {
@@ -359,6 +380,7 @@ const defaultDeps: ExternalFulfillmentDeps = {
   sendAccessEmail,
   trackPurchase: trackExternalPurchase,
   audit: logAudit,
+  alertOwner: sendUnmatchedOwnerAlert,
 };
 
 type HeldStatus = "awaiting_course_publish" | "attribution_required";
@@ -628,15 +650,59 @@ export async function fulfillPaystackExternalCharge(params: {
       const identityInput = { verified, webhookData: params.webhookData ?? null };
       product = identifyPaystackExternalProduct(identityInput);
       if (!product) {
-        const candidates = unattributedAmountCandidates(identityInput);
-        if (candidates.length === 0) {
+        const classification = classifyUnmatchedPaystackPayment(identityInput);
+        if (!classification || classification.reason === "foreign_product") {
+          // Another brand sharing this Paystack account: not ours to
+          // fulfil, record or alert on.
           secureLog("info", logSource, "payment_rejected", {
             reference,
-            reason: "unknown_product",
+            reason: classification?.reason ?? "unknown_product",
             amount: verified.amount,
             currency: verified.currency,
           });
           return { handled: false };
+        }
+        // Verified money we cannot map: record it and alert the owner in
+        // this same run, then let later runs retry matching. Never enrol
+        // on a guess, and never drop it silently.
+        const unmatched = await recordUnmatchedPaystackPayment(
+          admin,
+          {
+            reference,
+            status: "unmatched",
+            reason: classification.reason,
+            candidateProductKeys: classification.candidateProductKeys,
+            namedProductKeys: classification.namedProductKeys,
+            amountKobo: verifiedAmount,
+            currency: verifiedCurrency,
+            customerEmail: buyerEmail || null,
+            pageSlug: classification.pageSlug,
+            pageName: classification.pageName,
+            paidAt: params.webhookData?.paid_at ?? null,
+          },
+          { alertOwner: deps.alertOwner },
+        );
+        const candidates = unattributedAmountCandidates(identityInput).filter(
+          (candidate) => !candidate.alertOnly && candidate.defaultCourseId !== "",
+        );
+        if (candidates.length === 0) {
+          secureLog("warn", logSource, "payment_unmatched", {
+            reference,
+            reason: classification.reason,
+            recorded: unmatched.recorded,
+            alerted: unmatched.alerted,
+          });
+          return {
+            handled: true,
+            ok: false,
+            reference,
+            error: unmatched.recorded
+              ? "Payment recorded as unmatched. Owner alerted; matching will be retried."
+              : "Payment could not be recorded as unmatched and will be retried.",
+            permanent: unmatched.recorded,
+            status: unmatched.recorded ? 422 : 500,
+            unmatched: unmatched.recorded,
+          };
         }
         // Paid, verified, but the payload names no product. Keep the money traceable and
         // wait for operator attribution. Never guess from the amount.
@@ -662,7 +728,17 @@ export async function fulfillPaystackExternalCharge(params: {
           };
         }
         const holdCourse = holdLookup.course;
-        if (!holdCourse) return { handled: false };
+        if (!holdCourse) {
+          return {
+            handled: true,
+            ok: false,
+            reference,
+            error: "Payment recorded as unmatched. Candidate course was not found.",
+            permanent: unmatched.recorded,
+            status: unmatched.recorded ? 422 : 500,
+            unmatched: unmatched.recorded,
+          };
+        }
         const held = await recordHeldPayment(admin, {
           reference,
           courseId: holdCourse.id,
@@ -685,14 +761,17 @@ export async function fulfillPaystackExternalCharge(params: {
           reference,
           candidates: candidates.map((row) => row.key),
           recorded: held.ok,
+          unmatchedRecorded: unmatched.recorded,
+          alerted: unmatched.alerted,
         });
         return {
           handled: true,
           ok: false,
           reference,
           error: "Payment recorded. Product could not be confirmed from the payment.",
-          permanent: held.ok,
-          status: held.ok ? 422 : 500,
+          permanent: held.ok && unmatched.recorded,
+          status: held.ok && unmatched.recorded ? 422 : 500,
+          unmatched: unmatched.recorded,
         };
       }
     }
@@ -721,6 +800,53 @@ export async function fulfillPaystackExternalCharge(params: {
       productKey: product.key,
       verifiedVia: params.verifiedOverride ? "override" : "paystack_api",
     });
+  }
+
+  if (product.alertOnly) {
+    // Known sale, no course: record as no-enrolment and alert the owner
+    // for manual fulfilment. No enrolment, access email or Purchase event.
+    const recorded = await recordUnmatchedPaystackPayment(
+      admin,
+      {
+        reference,
+        status: "no_enrolment",
+        reason: "alert_only_product",
+        productKey: product.key,
+        candidateProductKeys: [product.key],
+        namedProductKeys: [product.key],
+        amountKobo: verifiedAmount,
+        currency: verifiedCurrency,
+        customerEmail: buyerEmail || null,
+        pageSlug: product.paymentPageSlug || null,
+        pageName: product.title,
+        paidAt: handoff?.paidAt ?? params.webhookData?.paid_at ?? null,
+      },
+      { alertOwner: deps.alertOwner },
+    );
+    if (!recorded.recorded) {
+      return {
+        handled: true,
+        ok: false,
+        reference,
+        error: "Alert-only payment could not be recorded and will be retried.",
+        permanent: false,
+        status: 500,
+      };
+    }
+    secureLog("warn", logSource, "payment_alert_only", {
+      reference,
+      productKey: product.key,
+      alerted: recorded.alerted,
+    });
+    return {
+      handled: true,
+      ok: true,
+      reference,
+      productKey: product.key,
+      alertOnly: true,
+      courseId: null,
+      studentId: null,
+    };
   }
 
   const courseId = configuredExternalCourseId(product);
@@ -820,6 +946,7 @@ export async function fulfillPaystackExternalCharge(params: {
     (await enrollmentExists(admin, settledTx.student_id, settledTx.course_id))
   ) {
     secureLog("info", "paystack/external", "duplicate_payment", { reference });
+    await resolveUnmatchedPaystackPayment(admin, reference);
     return {
       handled: true,
       ok: true,
@@ -1008,6 +1135,7 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
           status: 500,
         };
       }
+      await resolveUnmatchedPaystackPayment(admin, reference);
       return {
         handled: true,
         ok: true,
@@ -1227,6 +1355,7 @@ async function runClaimedFulfillment(input: ClaimedRunInput): Promise<ExternalFu
       } as Json,
     });
 
+    await resolveUnmatchedPaystackPayment(admin, reference);
     return {
       handled: true,
       ok: true,

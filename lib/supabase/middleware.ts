@@ -34,6 +34,7 @@ const PUBLIC_PREFIXES = [
 const PUBLIC_PATHS = [
   "/",
   "/continue",
+  "/payment-return", // Paystack redirect target; page re-verifies server-side
   "/login",
   "/register",
   "/forgot-password",
