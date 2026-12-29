@@ -174,6 +174,17 @@ export async function POST(request: NextRequest) {
         }
         return NextResponse.json({ error: external.error }, { status: external.status });
       }
+      if ("alertOnly" in external && external.alertOnly) {
+        // Alert-only sale (Done-For-You Business): recorded + owner
+        // alerted for manual fulfilment. No enrolment, no payment
+        // recovery, no saved-card capture.
+        return NextResponse.json({
+          received: true,
+          external: true,
+          alertOnly: true,
+          productKey: external.productKey,
+        });
+      }
       // A Payment Page buyer may complete a second transaction after an earlier
       // failed/abandoned attempt. Close the matching recovery group by reference or
       // by the verified customer+catalog product, so no reminder follows a new payment.
