@@ -580,11 +580,17 @@ export function identifyPaystackExternalProduct(input: IdentityInput): PaystackE
     // Price variants of ONE course (Agency ₦29,999 / ₦39,999) share a title
     // and slug, so evidence names both. The exact amount paid is then the
     // only difference and safely picks the variant. Evidence naming two
-    // different courses is still a conflict and fails closed.
+    // different grants is still a conflict and fails closed: the Masterclass
+    // and its Profit Kit bundle share a primary course, but the bundle grants
+    // an extra course, so exact evidence for each must never resolve by amount.
+    const grantedCourseIds = (product: PaystackExternalProduct) =>
+      [product.defaultCourseId, ...(product.additionalCourseIds ?? [])].sort().join(",");
     const sameCourse =
       namedProducts[0].defaultCourseId !== "" &&
       namedProducts.every(
-        (product) => product.defaultCourseId === namedProducts[0].defaultCourseId,
+        (product) =>
+          grantedCourseIds(product) === grantedCourseIds(namedProducts[0]) &&
+          Boolean(product.alertOnly) === Boolean(namedProducts[0].alertOnly),
       );
     if (sameCourse) {
       const byAmount = namedProducts.filter((product) => amountMatches.includes(product));

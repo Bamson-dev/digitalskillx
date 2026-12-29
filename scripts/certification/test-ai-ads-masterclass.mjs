@@ -230,10 +230,15 @@ await check("A4. keys, slugs and course IDs are unique across the catalog", () =
     bySlug.set(p.paymentPageSlug, [...(bySlug.get(p.paymentPageSlug) ?? []), p]);
   }
   for (const [slug, group] of bySlug) {
-    assert.ok(
-      group.every((p) => p.defaultCourseId !== "" && p.defaultCourseId === group[0].defaultCourseId),
-      `slug ${slug} is shared only by same-course price variants`,
-    );
+    // A slug held by a single product needs no course check here (the
+    // alert-only Done-For-You Business legitimately has no course); only a
+    // SHARED slug must belong to same-course price variants.
+    if (group.length > 1) {
+      assert.ok(
+        group.every((p) => p.defaultCourseId !== "" && p.defaultCourseId === group[0].defaultCourseId),
+        `slug ${slug} is shared only by same-course price variants`,
+      );
+    }
     assert.equal(
       new Set(group.map((p) => p.expectedAmountKobo)).size,
       group.length,
