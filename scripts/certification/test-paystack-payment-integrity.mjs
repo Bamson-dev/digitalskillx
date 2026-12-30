@@ -25,6 +25,7 @@ const KIT = products.AI_ADS_PROFIT_KIT_PRODUCT;
 const KIT_COURSE_ID = BUNDLE.additionalCourseIds[0];
 const AGENCY = products.AI_AD_AGENCY_PROGRAM_PRODUCT;
 const AGENCY_39999 = products.AI_AD_AGENCY_PROGRAM_39999_PRODUCT;
+const AGENCY_17999 = products.AI_AD_AGENCY_PROGRAM_17999_PRODUCT;
 const VAULT = products.DONE_FOR_YOU_VAULT_PRODUCT;
 const DFY = products.DONE_FOR_YOU_BUSINESS_PRODUCT;
 
@@ -917,7 +918,7 @@ await test("bundle: identification also works from the raw page slug alone", asy
 });
 
 // ---------------------------------------------------------------------------
-await test("agency: a ₦29,999 agency-program payment enrols ONLY the Agency course, one Purchase", async () => {
+await test("agency: a ₦29,999 agency-program payment enrols Agency plus Vault bonus, one Purchase", async () => {
   const h = harness();
   const result = await agencyCharge(h, "ref_agency_1");
   assert.equal(result.ok, true);
@@ -925,11 +926,11 @@ await test("agency: a ₦29,999 agency-program payment enrols ONLY the Agency co
   assert.equal(result.courseId, AGENCY.defaultCourseId);
   assert.deepEqual(
     h.admin.tables.enrollments.map((e) => e.course_id),
-    [AGENCY.defaultCourseId],
-    "no Masterclass or Kit enrolment",
+    [AGENCY.defaultCourseId, VAULT.defaultCourseId],
+    "Agency plus Vault, no Masterclass or Kit",
   );
-  assert.equal(h.calls.enroll, 1);
-  assert.deepEqual(h.calls.emailCourses, [AGENCY.defaultCourseId], "one access email, for the Agency course");
+  assert.equal(h.calls.enroll, 2);
+  assert.deepEqual(h.calls.emailCourses, [AGENCY.defaultCourseId, VAULT.defaultCourseId], "access email per granted course");
   assert.equal(h.calls.track, 1, "Meta Purchase fires exactly once per payment");
   const tx = h.admin.tables.transactions[0];
   assert.equal(tx.status, "success");
@@ -945,9 +946,9 @@ await test("agency: the same reference processed twice creates no duplicate enro
   const second = await agencyCharge(h, "ref_agency_twice");
   assert.equal(second.ok, true);
   assert.equal(second.alreadyFulfilled, true);
-  assert.equal(h.admin.tables.enrollments.length, 1);
-  assert.equal(h.calls.enroll, 1, "no enrolment is re-attempted");
-  assert.equal(h.calls.email, 1);
+  assert.equal(h.admin.tables.enrollments.length, 2);
+  assert.equal(h.calls.enroll, 2, "no enrolment is re-attempted");
+  assert.equal(h.calls.email, 2, "one access email per granted course, none repeated");
   assert.equal(h.calls.track, 1, "no second Purchase");
 });
 
@@ -971,7 +972,7 @@ await test("agency: identification also works from the raw page slug alone", asy
   assert.equal(result.productKey, AGENCY.key);
   assert.deepEqual(
     h.admin.tables.enrollments.map((e) => e.course_id),
-    [AGENCY.defaultCourseId],
+    [AGENCY.defaultCourseId, VAULT.defaultCourseId],
   );
 });
 
@@ -1035,8 +1036,9 @@ await test("agency variant: ₦39,999 with the agency slug enrols the same Agenc
   });
   assert.equal(standard.ok, true);
   assert.equal(standard.productKey, AGENCY.key);
-  assert.equal(h.admin.tables.enrollments.length, 2);
-  assert.ok(h.admin.tables.enrollments.every((e) => e.course_id === AGENCY.defaultCourseId));
+  assert.equal(h.admin.tables.enrollments.length, 4);
+  assert.equal(h.admin.tables.enrollments.filter((e) => e.course_id === AGENCY.defaultCourseId).length, 2);
+  assert.equal(h.admin.tables.enrollments.filter((e) => e.course_id === VAULT.defaultCourseId).length, 2);
 });
 
 await test("agency variant: ₦39,999 identified by page name + amount on a new page", async () => {
@@ -1046,6 +1048,25 @@ await test("agency variant: ₦39,999 identified by page name + amount on a new 
   });
   assert.equal(result.ok, true);
   assert.equal(result.productKey, AGENCY_39999.key);
+});
+
+await test("agency variant: ₦17,999 student price enrols Agency plus Vault", async () => {
+  const h = harness();
+  const result = await chargeFor(h, "ref_agency_17999", AGENCY_17999, {
+    metadata: { referrer: "https://paystack.shop/pay/ai-ad-agency-program" },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, AGENCY_17999.key);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [AGENCY.defaultCourseId, VAULT.defaultCourseId]);
+});
+
+await test("profit kit: bare ₦4,999 amount-only payment enrols Profit Kit", async () => {
+  const h = harness();
+  h.admin.tables.courses.find((c) => c.id === KIT_COURSE_ID).visibility = "published";
+  const result = await chargeFor(h, "ref_kit_4999_bare", KIT, { metadata: {}, page: null });
+  assert.equal(result.ok, true);
+  assert.equal(result.productKey, KIT.key);
+  assert.deepEqual(h.admin.tables.enrollments.map((e) => e.course_id), [KIT_COURSE_ID]);
 });
 
 await test("done-for-you: a ₦200,000 payment is recorded no-enrolment and owner-alerted, never enrolled", async () => {

@@ -75,7 +75,7 @@ export const BACHS_EXTERNAL_PRODUCTS: BachsExternalProduct[] = [
     paymentLinkId: "pl_4308341caffa",
     paymentLinkUrl: "https://checkout.bachs.io/pay/pl_4308341caffa",
     courseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
-    additionalCourseIds: [],
+    additionalCourseIds: ["dd37c19c-2f01-4be2-b7bb-5723b6188cc7"],
     expectedAmountMinor: 2999,
     currency: "USD",
     metaPixelId: BACHS_META_PIXEL_ID,
