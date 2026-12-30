@@ -56,6 +56,9 @@ await line("Unmatched payments",
        where status = 'pending'
          and paystack_data->>'fulfillment_status' in ('fulfillment_failed','payment_verified')) as fulfilment_incomplete`,
   r => `Unmatched payments: ${r[0].success_no_enrolment} successful without enrolment, ${r[0].attribution_required} attribution_required, ${r[0].awaiting_course_publish} awaiting_course_publish, ${r[0].fulfilment_incomplete} fulfilment incomplete`);
+await line("Paid but no access",
+  `select count(*)::int n from transactions t where t.status='success' and t.created_at > now() - interval '30 days' and not exists (select 1 from enrollments e where e.student_id=t.student_id and e.course_id=t.course_id)`,
+  r => `Paid but no access: ${r[0].n}`);
 await line("Reusable card authorizations",
   `select count(*) filter (where reusable)::int reusable, count(*)::int total from funnel_saved_authorizations`,
   r => `Reusable card authorizations: ${r[0].reusable} reusable of ${r[0].total} saved`);

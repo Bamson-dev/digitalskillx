@@ -27,6 +27,8 @@ type CourseComingSoonViewProps = {
   /** Compact layout for the signed-in student course page. */
   variant?: "marketplace" | "student";
   className?: string;
+  moduleTitles?: string[];
+  bonusHref?: string;
 };
 
 export function CourseComingSoonView({
@@ -43,6 +45,8 @@ export function CourseComingSoonView({
   backLabel = "Back to courses",
   variant = "marketplace",
   className,
+  moduleTitles = [],
+  bonusHref,
 }: CourseComingSoonViewProps) {
   const blurb = courseOverviewBlurb(shortDescription, description);
   const outcomes = learningOutcomes.filter(Boolean);
@@ -113,7 +117,13 @@ export function CourseComingSoonView({
             <h1 className="text-2xl font-bold">{title}</h1>
             <Badge tone="amber">Coming soon</Badge>
           </div>
-          {blurb ? <p className="mt-1 text-sm text-muted">{blurb}</p> : null}
+          <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C00000]">COMING SOON</p>
+          <h2 className="mt-2 text-xl font-bold">{title} is launching soon</h2>
+          <p className="mt-2 text-sm">Your access is confirmed, and your place is saved. The lessons are being prepared now, and they&apos;ll appear right here the moment they&apos;re ready.</p>
+          {(moduleTitles.length?moduleTitles:learningOutcomes).length ? <><p className="mt-4 font-semibold">What&apos;s coming:</p><ul className="mt-2 list-disc pl-5 text-sm">{(moduleTitles.length?moduleTitles:learningOutcomes).map(m=><li key={m}>{m}</li>)}</ul></> : null}
+          <p className="mt-4 text-sm">We&apos;ll email you as soon as the first lessons go live.</p>
+          {bonusHref ? <div className="mt-4 rounded-xl border p-4"><p className="font-semibold">Start now with your bonus</p><Link href={bonusHref} className="mt-3 inline-flex h-11 items-center rounded-lg bg-[#C00000] px-5 text-sm font-semibold text-white">Open the Done-For-You Sales Vault</Link></div> : null}
+          <p className="mt-4 text-xs text-muted">Questions? Reply to any email from me, or use Support in your dashboard.</p>
         </div>
       )}
 
