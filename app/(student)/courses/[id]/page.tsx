@@ -90,7 +90,7 @@ export default async function CourseDetailPage({
   const communityLinks = courseCommunityFromRow(course);
   const telegramUrl = await resolveCourseTelegramUrl(communityLinks.telegramUrl);
 
-  if (course.is_coming_soon && !isAdminPreview) {
+  const _lessons=(course.modules??[]).flatMap((m:any)=>m.lessons??[]); if ((course.is_coming_soon || _lessons.length===0) && !isAdminPreview) {
     return (
       <div className="space-y-6">
         <CourseComingSoonView
@@ -105,6 +105,8 @@ export default async function CourseDetailPage({
           communityLinks={{ ...communityLinks, telegramUrl }}
           backHref="/courses"
           backLabel="Back to courses"
+          moduleTitles={(course.modules??[]).map((m:any)=>m.title).filter(Boolean)}
+          bonusHref={/agency/i.test(course.title)?"/courses/dd37c19c-2f01-4be2-b7bb-5723b6188cc7":undefined}
         />
       </div>
     );

@@ -105,6 +105,8 @@ function planRun() {
   if (hour >= 2 && hour < 6 && nightlyDoneFor !== date) {
     return { window: "30d", limit: 20, nightlyDate: date };
   }
+  // Hourly paid-but-no-access check: first slot each hour scans 30 days.
+  if (new Date().getUTCMinutes() < 5) return { window: "30d", limit: 20, nightlyDate: null, hourly: true };
   return { window: "48h", limit: 8, nightlyDate: null };
 }
 
@@ -160,7 +162,7 @@ async function runSlot(slot) {
       }
       if (plan.nightlyDate) nightlyDoneFor = plan.nightlyDate;
       const silence = payload.webhookSilence ?? {};
-      log(
+      log((plan.hourly?"hourly paid-but-no-access check; ":"")+
         "cycle completed; window=" + plan.window +
           ", scanned=" + Number(payload.scanned ?? 0) +
           ", matched=" + Number(payload.matchedAmount ?? 0) +

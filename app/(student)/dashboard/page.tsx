@@ -231,7 +231,7 @@ export default async function StudentDashboardPage() {
                         ) : null}
                       </p>
                       <p className="mt-1 text-xs text-neutral-500">
-                        {pct}% complete
+                        {totalLessons===0 ? "Coming soon" : `${pct}% complete`}
                         {typeof lessonsLeft === "number" &&
                         typeof totalLessons === "number" &&
                         totalLessons > 0
