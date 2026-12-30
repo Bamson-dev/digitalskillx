@@ -154,7 +154,7 @@ await check("A1c. agency program product identity matches the live course and Pa
   assert.equal(AGENCY.key, "ai-ad-agency-program");
   assert.equal(AGENCY.title, "AI Ad Agency Program");
   assert.equal(AGENCY.defaultCourseId, "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea");
-  assert.equal(AGENCY.additionalCourseIds, undefined, "single-course product, like the Masterclass");
+  assert.deepEqual(AGENCY.additionalCourseIds, ["dd37c19c-2f01-4be2-b7bb-5723b6188cc7"], "Agency includes Vault bonus");
   assert.equal(AGENCY.expectedAmountKobo, 2_999_900);
   assert.equal(AGENCY.expectedAmountNgn, 29_999);
   assert.equal(AGENCY.currency, "NGN");
@@ -212,8 +212,11 @@ await check("A2. existing Build Software With AI product is unchanged", () => {
   assert.equal(APP.metaPixelId, undefined);
 });
 
-await check("A3. only one product may use the amount-only fallback", () => {
-  assert.equal(products.PAYSTACK_EXTERNAL_PRODUCTS.filter((p) => p.allowAmountOnlyFallback).length, 1);
+await check("A3. only unique-amount products may use the amount-only fallback", () => {
+  assert.deepEqual(
+    products.PAYSTACK_EXTERNAL_PRODUCTS.filter((p) => p.allowAmountOnlyFallback).map((p) => p.key).sort(),
+    ["ai-ads-profit-kit", "build-software-with-ai"],
+  );
   assert.equal(MC.allowAmountOnlyFallback, false);
 });
 
