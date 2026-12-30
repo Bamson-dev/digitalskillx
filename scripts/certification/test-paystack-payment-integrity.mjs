@@ -930,7 +930,7 @@ await test("agency: a ₦29,999 agency-program payment enrols Agency plus Vault 
     "Agency plus Vault, no Masterclass or Kit",
   );
   assert.equal(h.calls.enroll, 2);
-  assert.deepEqual(h.calls.emailCourses, [AGENCY.defaultCourseId], "one access email, for the Agency course");
+  assert.deepEqual(h.calls.emailCourses, [AGENCY.defaultCourseId, VAULT.defaultCourseId], "access email per granted course");
   assert.equal(h.calls.track, 1, "Meta Purchase fires exactly once per payment");
   const tx = h.admin.tables.transactions[0];
   assert.equal(tx.status, "success");
@@ -948,7 +948,7 @@ await test("agency: the same reference processed twice creates no duplicate enro
   assert.equal(second.alreadyFulfilled, true);
   assert.equal(h.admin.tables.enrollments.length, 2);
   assert.equal(h.calls.enroll, 2, "no enrolment is re-attempted");
-  assert.equal(h.calls.email, 1);
+  assert.equal(h.calls.email, 2, "one access email per granted course, none repeated");
   assert.equal(h.calls.track, 1, "no second Purchase");
 });
 
@@ -1062,6 +1062,7 @@ await test("agency variant: ₦17,999 student price enrols Agency plus Vault", a
 
 await test("profit kit: bare ₦4,999 amount-only payment enrols Profit Kit", async () => {
   const h = harness();
+  h.admin.tables.courses.find((c) => c.id === KIT_COURSE_ID).visibility = "published";
   const result = await chargeFor(h, "ref_kit_4999_bare", KIT, { metadata: {}, page: null });
   assert.equal(result.ok, true);
   assert.equal(result.productKey, KIT.key);
