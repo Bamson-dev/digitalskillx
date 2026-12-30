@@ -972,7 +972,7 @@ await test("agency: identification also works from the raw page slug alone", asy
   assert.equal(result.productKey, AGENCY.key);
   assert.deepEqual(
     h.admin.tables.enrollments.map((e) => e.course_id),
-    [AGENCY.defaultCourseId],
+    [AGENCY.defaultCourseId, VAULT.defaultCourseId],
   );
 });
 
