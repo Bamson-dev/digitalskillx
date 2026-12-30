@@ -111,12 +111,13 @@ export const AI_AD_AGENCY_PROGRAM_PRODUCT: PaystackExternalProduct = {
   title: "AI Ad Agency Program",
   titleAliases: ["AI Ad Agency Program"],
   defaultCourseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  additionalCourseIds: ["dd37c19c-2f01-4be2-b7bb-5723b6188cc7"],
   expectedAmountKobo: 2_999_900,
   expectedAmountNgn: 29_999,
   currency: "NGN",
   paymentPageUrl: "https://paystack.shop/pay/ai-ad-agency-program",
   paymentPageSlug: "ai-ad-agency-program",
-  paymentPageSlugAliases: ["ai-ad-agency-program"],
+  paymentPageSlugAliases: ["ai-ad-agency-program", "ai-ad-agency-program-public"],
   // For this product the field holds the DigitalSkillX course page (it is only
   // ever sent to Meta as the Purchase event_source_url — see
   // lib/purchase-tracking-payload.ts — never used as a buyer redirect).
@@ -138,12 +139,31 @@ export const AI_AD_AGENCY_PROGRAM_39999_PRODUCT: PaystackExternalProduct = {
   title: "AI Ad Agency Program",
   titleAliases: ["AI Ad Agency Program"],
   defaultCourseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  additionalCourseIds: ["dd37c19c-2f01-4be2-b7bb-5723b6188cc7"],
   expectedAmountKobo: 3_999_900,
   expectedAmountNgn: 39_999,
   currency: "NGN",
+  paymentPageUrl: "https://paystack.shop/pay/ai-ad-agency-program-public",
+  paymentPageSlug: "ai-ad-agency-program-public",
+  paymentPageSlugAliases: ["ai-ad-agency-program-public", "ai-ad-agency-program"],
+  successRedirectUrl: "https://www.digitalskillx.com/course/928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  allowAmountOnlyFallback: false,
+  metaPixelId: "1043090941844015",
+};
+
+/** Agency student price ₦17,999: same Agency course plus Vault bonus. */
+export const AI_AD_AGENCY_PROGRAM_17999_PRODUCT: PaystackExternalProduct = {
+  key: "ai-ad-agency-program-17999",
+  title: "AI Ad Agency Program",
+  titleAliases: ["AI Ad Agency Program"],
+  defaultCourseId: "928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
+  additionalCourseIds: ["dd37c19c-2f01-4be2-b7bb-5723b6188cc7"],
+  expectedAmountKobo: 1_799_900,
+  expectedAmountNgn: 17_999,
+  currency: "NGN",
   paymentPageUrl: "https://paystack.shop/pay/ai-ad-agency-program",
   paymentPageSlug: "ai-ad-agency-program",
-  paymentPageSlugAliases: ["ai-ad-agency-program"],
+  paymentPageSlugAliases: ["ai-ad-agency-program", "ai-ad-agency-program-public"],
   successRedirectUrl: "https://www.digitalskillx.com/course/928bbf3f-0e5e-40eb-a1a6-942e6e7b84ea",
   allowAmountOnlyFallback: false,
   metaPixelId: "1043090941844015",
@@ -189,7 +209,8 @@ export const AI_ADS_PROFIT_KIT_PRODUCT: PaystackExternalProduct = {
   paymentPageSlug: "",
   paymentPageSlugAliases: [],
   successRedirectUrl: "https://www.digitalskillx.com/course/cfc7540d-abe2-4025-aed5-7b8df65942e0",
-  allowAmountOnlyFallback: false,
+  // ₦4,999 is unique in catalog; amount-only fallback catches unknown slug pages.
+  allowAmountOnlyFallback: true,
   metaPixelId: "1043090941844015",
 };
 
@@ -224,6 +245,7 @@ export const PAYSTACK_EXTERNAL_PRODUCTS: readonly PaystackExternalProduct[] = [
   AI_ADS_MASTERCLASS_PROFIT_KIT_BUNDLE_PRODUCT,
   AI_AD_AGENCY_PROGRAM_PRODUCT,
   AI_AD_AGENCY_PROGRAM_39999_PRODUCT,
+  AI_AD_AGENCY_PROGRAM_17999_PRODUCT,
   DONE_FOR_YOU_VAULT_PRODUCT,
   AI_ADS_PROFIT_KIT_PRODUCT,
   DONE_FOR_YOU_BUSINESS_PRODUCT,
