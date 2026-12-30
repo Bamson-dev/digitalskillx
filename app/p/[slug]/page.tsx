@@ -30,6 +30,8 @@ import { LaunchCountdown } from "@/components/funnel/funnel-client";
 import { MetaPixelView } from "@/components/product-pages/meta-pixel-view";
 import { logFallback } from "@/lib/funnel/fallback";
 import { PlainProductList } from "@/components/funnel/plain-product-list";
+import { GrandSlamPage } from "@/components/sales/grand-slam-page";
+import { salesData } from "@/lib/sales-template-data";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -232,6 +234,7 @@ async function ProductOrImportedPageInner({
       </Link>
     );
 
+  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
   return (
     <main className="min-h-screen bg-white text-left text-neutral-900">
       {pixelId ? (
