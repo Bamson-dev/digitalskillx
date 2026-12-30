@@ -80,6 +80,7 @@ await test("slug resolves exact, after a title edit, and by bare id", () => {
   assert.equal(findProductBySlug([p], productSlug(p))?.id, p.id);
   assert.equal(findProductBySlug([renamed], productSlug(p))?.id, p.id);
   assert.equal(findProductBySlug([p], p.id)?.id, p.id);
+  assert.equal(findProductBySlug([p], "ai-ads-automation-masterclass")?.id, p.id);
   assert.equal(findProductBySlug([p], "nope-nope"), null);
 });
 
