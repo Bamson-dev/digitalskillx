@@ -8,7 +8,7 @@ export function GrandSlamPage({data,price,publicPrice,isStudent,owned,checkoutHr
  <div className="bar">{data.audience}</div>
  <p style={{display:"flex",gap:12,alignItems:"center"}}>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="https://aimoneycode.com.ng/wp-content/uploads/2026/08/IMG_2219.jpg" alt="Bamidele Oyelami" width={64} height={64} style={{borderRadius:"50%",objectFit:"cover"}}/><span><strong>From the desk of Bamidele Oyelami</strong><br/>Lagos, Nigeria</span></p>
  <h1 dangerouslySetInnerHTML={{__html:data.headlineHtml}}/>
- {data.proof&&<section><h2>Here's what happened when my AI Ad Agent set up a Facebook campaign for a digital product.</h2>{PROOF.map(p=><p key={p} className="box"><strong>{p}</strong></p>)}</section>}
+ {data.proof&&<section><h2>Here's what happened when my AI Ad Agent set up a Facebook campaign for a digital product.</h2>{PROOF.map((p,i)=><div key={p} className="box">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={i===0?"https://aimoneycode.com.ng/wp-content/uploads/2026/11/amount_spent_and_generated_proof.png":"https://aimoneycode.com.ng/wp-content/uploads/2026/12/Bamidele.png"} alt="Campaign proof" loading="lazy" style={{width:"100%",height:"auto"}}/><p><strong>{p}</strong></p></div>)}</section>}
  <section className="box"><h2>WHAT YOU GET TODAY</h2>{data.whatYouGet.map(x=><p key={x}><span className="tick">✓</span> {x}</p>)}</section>
  <Buy/>
  <h2>Let me ask you something.</h2>{data.ask.map(x=><p key={x.slice(0,40)} dangerouslySetInnerHTML={{__html:x}}/>)}
