@@ -59,6 +59,12 @@ await line("Unmatched payments",
 await line("Paid but no access",
   `select count(*)::int n from transactions t where t.status='success' and t.created_at > now() - interval '30 days' and not exists (select 1 from enrollments e where e.student_id=t.student_id and e.course_id=t.course_id)`,
   r => `Paid but no access: ${r[0].n}`);
+await line("Bachs dollar sales (24h)",
+  `select count(*)::int n, coalesce(sum(amount),0)::bigint total_minor from transactions where provider='bachs' and status='success' and currency='USD' and created_at > now() - interval '24 hours'`,
+  r => `Bachs dollar sales (24h): ${r[0].n} sales, $${(Number(r[0].total_minor)/100).toFixed(2)}`);
+await line("Bachs refunds (30d, access kept - owner decides)",
+  `select reference, provider_data->'bachs_refund' as refund from transactions where provider='bachs' and provider_data ? 'bachs_refund' and (provider_data->'bachs_refund'->>'at')::timestamptz > now() - interval '30 days' order by provider_data->'bachs_refund'->>'at' desc limit 20`,
+  r => r.length===0 ? "Bachs refunds (30d, access kept - owner decides): 0" : `Bachs refunds (30d, access kept - owner decides): ${r.length} (${r.map(x=>x.reference+" $"+(x.refund?.amount??"?")).join(", ")})`);
 await line("Reusable card authorizations",
   `select count(*) filter (where reusable)::int reusable, count(*)::int total from funnel_saved_authorizations`,
   r => `Reusable card authorizations: ${r[0].reusable} reusable of ${r[0].total} saved`);

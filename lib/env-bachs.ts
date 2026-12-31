@@ -44,6 +44,6 @@ export async function getBachsWebhookSecret(): Promise<string | undefined> {
 
 export function bachsApiBaseUrl(): string {
   const raw =
-    normalize(runtimeEnv("BACHS_API_BASE_URL")) ?? normalize(process.env.BACHS_API_BASE_URL);
+    normalize(runtimeEnv("BACHS_API_BASE_URL")) ?? normalize(process.env.BACHS_API_BASE_URL) ?? normalize(runtimeEnv("BACHS_API_URL")) ?? normalize(process.env.BACHS_API_URL);
   return (raw ?? "https://api.bachs.io").replace(/\/+$/, "");
 }

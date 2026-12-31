@@ -39,3 +39,13 @@ assert.deepEqual(real.grandSlamPrice("profit_kit", false), {publicPriceNgn:4999,
 assert.deepEqual(real.grandSlamPrice("profit_kit", true), {publicPriceNgn:4999, priceNgn:4999});
 const salesDataSrc = await readFile(new URL("../../lib/sales-template-data.ts", import.meta.url), "utf8");
 assert.ok(!salesDataSrc.includes("22,000") && !salesDataSrc.includes("22000"));
+// PR86: /p currency switch + Bachs nets
+const gs = await readFile(new URL("../../components/sales/grand-slam-page.tsx", import.meta.url), "utf8");
+for (const s of ["Pay in Naira (₦)","Pay in Dollars ($)","values shown in naira","currency=","priceText","publicText","dsx_currency"]) assert.ok(gs.includes(s), s);
+const sched = await readFile(new URL("../access-safety-scheduler.mjs", import.meta.url), "utf8");
+assert.ok(sched.includes("/api/cron/bachs-backfill?window=") && sched.includes("hourly paid-but-no-access"));
+const backfill = await readFile(new URL("../../lib/payments/bachs-backfill.ts", import.meta.url), "utf8");
+for (const s of ["listBachs(\"/v1/payments\"","listBachs(\"/v1/refunds\"","bachs_refund","completePaidCheckout"]) assert.ok(backfill.includes(s), s);
+const report = await readFile(new URL("../report-lines.mjs", import.meta.url), "utf8");
+for (const s of ["Paid but no access:","Bachs dollar sales (24h)","Bachs refunds (30d, access kept"]) assert.ok(report.includes(s), s);
+console.log("bachs usd nets ok");
