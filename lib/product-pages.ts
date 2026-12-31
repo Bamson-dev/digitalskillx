@@ -21,6 +21,7 @@ import {
   type PriceQuote,
 } from "@/lib/funnel/core";
 import {
+  grandSlamKey,
   grandSlamOffer,
   type GrandSlamOffer,
   type OfferItem,
@@ -78,6 +79,23 @@ export function findProductBySlug(
   if (!wanted) return null;
   const exact = catalog.find((p) => productSlug(p) === wanted);
   if (exact) return exact;
+  // Bare title slug (no id suffix, no admin Sales Page): render the
+  // Grand Slam page from catalog/template data instead of 404.
+  const byTitle = catalog.filter((p) => slugifyTitle(p.title) === wanted);
+  if (byTitle.length === 1) return byTitle[0];
+  const aliasKey: Record<string, string> = {
+    "ai-ads-automation-masterclass": "masterclass",
+    "ai-ad-agency-program": "agency",
+    "done-for-you-sales-vault": "vault",
+    "sales-vault": "vault",
+    "ai-ads-profit-kit": "profit_kit",
+    "profit-kit": "profit_kit",
+  };
+  const key = aliasKey[wanted];
+  if (key) {
+    const byKey = catalog.filter((p) => grandSlamKey(p) === key);
+    if (byKey.length >= 1) return byKey[0];
+  }
   const suffix = wanted.split("-").pop() ?? "";
   if (suffix.length >= 6) {
     const bySuffix = catalog.filter((p) => productSlugSuffix(p.id) === suffix);
