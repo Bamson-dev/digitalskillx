@@ -22,6 +22,7 @@ import { headers } from "next/headers";
 import { paystackConfigured, publicKey } from "@/lib/paystack";
 import { paymentsOffOnStaging } from "@/lib/staging-guard";
 import { isStagingServer } from "@/lib/staging-guard-server";
+import { usdQuote, defaultCurrencyForCountry } from "@/lib/usd-pricing";
 
 export const metadata: Metadata = { title: "Checkout" };
 export const dynamic = "force-dynamic";
@@ -147,6 +148,7 @@ export default async function FunnelCheckoutPage({
             initialEmail={email}
             initialName={fullName}
             paymentsOff={paymentsOff}
+            defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
           />
         </div>
       </Shell>
@@ -282,6 +284,9 @@ export default async function FunnelCheckoutPage({
           initialEmail={email}
           initialName={fullName}
           paymentsOff={paymentsOff}
+          mainPriceUsd={usdQuote(product, student, quote.isLaunchPrice)}
+          bumpPriceUsd={bump ? usdQuote(bump.product, student) : null}
+          defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
         />
       </div>
     </Shell>

@@ -47,6 +47,9 @@ import { runtimeEnv } from "@/lib/runtime-env";
 import { captureSavedAuthorizationWithDeps } from "@/lib/funnel/saved-authorization";
 import { secureLog } from "@/lib/secure-log";
 import { isStagingServer, STAGING_PAYMENTS_OFF_MESSAGE } from "@/lib/staging-guard-server";
+import { createBachsCheckoutSession } from "@/lib/payments/bachs";
+import { bachsConfigured } from "@/lib/env-bachs";
+import { usdQuote } from "@/lib/usd-pricing";
 
 export type FunnelSettings = {
   oneClickEnabled: boolean;
@@ -567,12 +570,18 @@ export async function initializeFunnelCheckout(args: {
   items: FunnelCheckoutItem[];
   source?: { type: FunnelProductType; id: string } | null;
   callbackPath: string;
-}): Promise<{ authorizationUrl: string; reference: string; totalNgn: number }> {
+  currency?: "NGN"|"USD";
+  isStudent?: boolean;
+}): Promise<{ authorizationUrl: string; reference: string; totalNgn: number; totalUsd?: number }> {
   const { admin } = args;
-  if (isStagingServer() || !(await paystackConfigured())) {
-    throw new Error(STAGING_PAYMENTS_OFF_MESSAGE);
+  const usd = args.currency === "USD";
+  if (usd ? !(await bachsConfigured()) : isStagingServer() || !(await paystackConfigured())) {
+    throw new Error(usd ? "Dollar payment is not available right now. You can pay in Naira instead." : STAGING_PAYMENTS_OFF_MESSAGE);
   }
   const totalNgn = args.items.reduce((s, i) => s + i.priceNgn, 0);
+  const usdPrices = args.items.map(i=>usdQuote(i.product, Boolean(args.isStudent)));
+  if (usd && usdPrices.some(v=>v==null)) throw new Error("This product is not available in dollars yet.");
+  const totalUsd = usdPrices.reduce((s:number,v)=>s+(v??0),0);
   if (totalNgn <= 0 || !args.items.length) throw new Error("Nothing to pay for.");
   const reference = generateReference();
   const courseIds = args.items.filter((i) => i.product.type === "course").map((i) => i.product.id);
@@ -606,11 +615,11 @@ export async function initializeFunnelCheckout(args: {
     student_id: args.studentId,
     course_id: primaryCourseId,
     digital_product_id: digitalIds[0] ?? null,
-    amount: nairaToKobo(totalNgn),
-    currency: "NGN",
+    amount: usd ? Math.round(totalUsd*100) : nairaToKobo(totalNgn),
+    currency: usd ? "USD" : "NGN",
     reference,
     status: "pending",
-    provider: "paystack",
+    provider: usd ? "bachs" : "paystack",
     // Dual-write: the Paystack webhook replaces paystack_data with the
     // event payload, provider_data survives and fulfilment reads it.
     provider_data: meta,
@@ -630,6 +639,11 @@ export async function initializeFunnelCheckout(args: {
   }).catch(() => {});
 
   try {
+    if (usd) {
+      const session = await createBachsCheckoutSession({reference,customerName:args.fullName,customerEmail:args.email,amountMinor:Math.round(totalUsd*100),currency:"USD",courseTitle:args.items.map(i=>i.product.title).join(" + "),successUrl:`${siteUrl()}${args.callbackPath}?reference=${reference}`,cancelUrl:`${siteUrl()}/store`});
+      await admin.from("transactions").update({provider_data:{...meta,bachs_checkout_id:session.id}}).eq("reference",reference);
+      return {authorizationUrl:session.url,reference,totalNgn,totalUsd};
+    }
     const init = await initializeTransaction({
       email: args.email,
       amountMinor: nairaToKobo(totalNgn),
@@ -769,7 +783,7 @@ export async function chargeOneClick(args: {
     currency: "NGN",
     reference,
     status: "pending",
-    provider: "paystack",
+    provider: usd ? "bachs" : "paystack",
     provider_data: meta,
     paystack_data: meta,
   });
