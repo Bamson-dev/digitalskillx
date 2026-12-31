@@ -1,7 +1,7 @@
 "use client";
 
 import { useCurrency } from "@/components/providers/currency-provider";
-import { formatNaira, formatUsd, type PricedCourse } from "@/lib/currency";
+import { formatNaira, formatUsd, getCoursePrice, type PricedCourse } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
 export function PriceDisplay({
@@ -24,7 +24,7 @@ export function DualPriceDisplay({
   className?: string;
 }) {
   const ngn = course.price_ngn <= 0 ? "Free" : formatNaira(course.price_ngn);
-  const usd = course.price_usd <= 0 ? "Free" : formatUsd(course.price_usd);
+  const usd = course.price_usd <= 0 ? "Free" : formatUsd(getCoursePrice(course,"USD"));
   return (
     <span className={cn("font-bold text-neutral-900", className)}>
       {ngn}

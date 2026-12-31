@@ -49,3 +49,17 @@ for (const s of ["listBachs(\"/v1/payments\"","listBachs(\"/v1/refunds\"","bachs
 const report = await readFile(new URL("../report-lines.mjs", import.meta.url), "utf8");
 for (const s of ["Paid but no access:","Bachs dollar sales (24h)","Bachs refunds (30d, access kept"]) assert.ok(report.includes(s), s);
 console.log("bachs usd nets ok");
+// USD .99 rounding: legacy whole-dollar stored prices never show/charge $10/$15/$30
+const usd = await import("../../lib/usd-pricing.ts");
+assert.equal(usd.normalizeUsd99(10), 9.99);
+assert.equal(usd.usdPublicPrice({publicPriceNgn:9999, priceUsd:10}), 9.99);
+assert.equal(usd.usdPublicPrice({publicPriceNgn:14999, priceUsd:15}), 19.99);
+assert.equal(usd.usdPublicPrice({publicPriceNgn:29999, priceUsd:30}), 29.99);
+assert.equal(usd.usdQuote({publicPriceNgn:9999, priceUsd:10}, true), 5.99);
+for (const ngn of [4999,9999,14999,20000,29999,39999,49999]) {
+  for (const stu of [false,true]) {
+    const v = usd.usdQuote({publicPriceNgn:ngn, priceUsd:Math.round(ngn/1000)}, stu);
+    assert.ok(Math.abs(v*100 % 100 - 99) < 0.001, `${ngn} ${stu} ${v}`);
+  }
+}
+console.log("usd .99 rounding ok");

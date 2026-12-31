@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { usdPublicPrice } from "@/lib/usd-pricing";
 
 export type CurrencyCode = "NGN" | "USD";
 
@@ -22,7 +23,7 @@ export function formatUsd(amount: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: hasCents ? 2 : 0,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount);
 }
@@ -32,7 +33,7 @@ export function formatPrice(amount: number, currency: CurrencyCode) {
 }
 
 export function getCoursePrice(course: PricedCourse, currency: CurrencyCode) {
-  return currency === "NGN" ? course.price_ngn : course.price_usd;
+  return currency === "NGN" ? course.price_ngn : (usdPublicPrice({publicPriceNgn:course.price_ngn,priceUsd:course.price_usd}) ?? 0);
 }
 
 export function isCourseFree(course: PricedCourse, currency: CurrencyCode) {
