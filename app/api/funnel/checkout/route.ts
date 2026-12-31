@@ -52,6 +52,7 @@ export async function POST(request: NextRequest) {
       email?: string;
       fullName?: string;
       phone?: string;
+      currency?: string;
     };
     const surface: FunnelSurface = SURFACES.includes(body.surface as FunnelSurface)
       ? (body.surface as FunnelSurface)
@@ -179,6 +180,8 @@ export async function POST(request: NextRequest) {
       // Paystack appends ?reference= to the callback; the after page
       // verifies the payment server-side before showing the upsell.
       callbackPath: "/funnel/after",
+      currency: body.currency==="USD"?"USD":"NGN",
+      isStudent: student,
     });
     const response = NextResponse.json({
       authorizationUrl: checkout.authorizationUrl,

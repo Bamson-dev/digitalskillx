@@ -28,6 +28,8 @@ import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { GrandSlamPage } from "@/components/sales/grand-slam-page";
 import { salesData } from "@/lib/sales-template-data";
 import { grandSlamPrice } from "@/lib/real-prices";
+import { headers } from "next/headers";
+import { usdQuote, usdPublicPrice, defaultCurrencyForCountry } from "@/lib/usd-pricing";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -205,7 +207,7 @@ async function ProductOrImportedPageInner({
     target: { type: product.type, id: product.id, title: product.title },
   });
 
-  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title, student)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
+  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title, student)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} priceUsd={usdQuote({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd,fixedPriceNgn:product.fixedPriceNgn},student,quote.isLaunchPrice)} publicPriceUsd={usdPublicPrice({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd})} defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
 }
 
 function escapeHtml(value: string): string {

@@ -44,6 +44,9 @@ type CheckoutProps = {
   initialName: string;
   /** Staging / empty Paystack keys: show the staging message, no charge. */
   paymentsOff?: boolean;
+  mainPriceUsd?: number|null;
+  bumpPriceUsd?: number|null;
+  defaultCurrency?: "NGN"|"USD";
 };
 
 /** Checkout with the order bump tick box directly above the pay button. */
@@ -53,7 +56,9 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
   const [fullName, setFullName] = useState(props.initialName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [currency,setCurrency]=useState<"NGN"|"USD">(props.defaultCurrency??"NGN");useEffect(()=>{try{const q=new URLSearchParams(location.search).get("currency");if(q==="USD"||q==="NGN"){setCurrency(q);localStorage.setItem("dsx_currency",q);return;}const v=localStorage.getItem("dsx_currency");if(v==="USD"||v==="NGN")setCurrency(v)}catch{}},[]);
   const total = props.mainPriceNgn + (includeBump && props.bump ? props.bump.priceNgn : 0);
+  const totalUsd = (props.mainPriceUsd??0) + (includeBump ? (props.bumpPriceUsd??0) : 0);
 
   async function pay() {
     if (props.paymentsOff) {
@@ -74,6 +79,7 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
           surface: props.surface,
           email,
           fullName,
+          currency,
         }),
       });
       const json = (await res.json()) as { authorizationUrl?: string; error?: string };
@@ -89,6 +95,9 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
 
   return (
     <div className="space-y-4">
+      <div className="flex gap-2" role="group" aria-label="Currency">
+        {(["NGN","USD"] as const).map(c=><button key={c} type="button" onClick={()=>{setCurrency(c);try{localStorage.setItem("dsx_currency",c)}catch{}}} className={`rounded-lg border px-3 py-2 text-sm font-bold ${currency===c?"bg-[#C00000] text-white":"bg-white"}`}>{c==="NGN"?"Pay in Naira (₦)":"Pay in Dollars ($)"}</button>)}
+      </div>
       {props.needsDetails ? (
         <div className="space-y-3">
           <label className="block text-sm font-medium text-neutral-800">
@@ -123,12 +132,12 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
           />
           <span className="text-sm text-neutral-800">
             <span className="font-bold">Yes, add {props.bump.title} to my order</span> for{" "}
-            <span className="font-bold text-[#C00000]">{formatNgn(props.bump.priceNgn)}</span>
+            <span className="font-bold text-[#C00000]">{currency==="USD"&&props.bumpPriceUsd?`$${props.bumpPriceUsd.toFixed(2)}`:formatNgn(props.bump.priceNgn)}</span>
             {props.bump.publicPriceNgn > props.bump.priceNgn ? (
               <>
                 {" "}
                 instead of{" "}
-                <span className="line-through">{formatNgn(props.bump.publicPriceNgn)}</span>
+                <span className="line-through">{currency==="USD"&&props.bumpPriceUsd?`$${props.bumpPriceUsd.toFixed(2)}`:formatNgn(props.bump.publicPriceNgn)}</span>
               </>
             ) : null}
             . It is added to this same payment, and access is granted as soon as payment is
@@ -153,10 +162,10 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
         disabled={busy || props.paymentsOff}
         className="flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] text-base font-bold text-white hover:bg-[#a30000] disabled:opacity-60"
       >
-        {busy ? "Starting secure checkout..." : `Pay ${formatNgn(total)} now`}
+        {busy ? "Starting secure checkout..." : currency==="USD" ? `Pay $${totalUsd.toFixed(2)} now` : `Pay ${formatNgn(total)} now`}
       </button>
       <p className="text-center text-xs text-neutral-500">
-        Secure Paystack checkout. Pay by card, bank transfer or USSD. Your details are filled in
+        {currency==="USD"?"Pay with international card, mobile money or crypto. Instant access in your DigitalSkillX dashboard.":"Secure Paystack checkout. Pay by card, bank transfer or USSD. Your details are filled in"}
         for you.
       </p>
     </div>

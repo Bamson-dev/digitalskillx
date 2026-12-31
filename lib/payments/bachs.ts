@@ -287,3 +287,29 @@ export function bachsVerifiedToTransactionShape(
     },
   };
 }
+
+export type BachsListItem = Record<string, unknown> & {
+  id?: string; reference?: string | null; checkout_id?: string | null;
+  status?: string | null; payment_status?: string | null;
+  amount?: string | number | null; currency?: string | null;
+  created_at?: string | null; createdAt?: string | null;
+};
+function listItems(json: unknown): BachsListItem[] {
+  if (Array.isArray(json)) return json as BachsListItem[];
+  const o = (json ?? {}) as Record<string, unknown>;
+  for (const k of ["items", "data", "payments", "refunds", "results"]) {
+    if (Array.isArray(o[k])) return o[k] as BachsListItem[];
+  }
+  return [];
+}
+/** Page through a Bachs list endpoint (limit/offset, newest first assumed). */
+export async function listBachs(path: "/v1/payments" | "/v1/refunds", max = 500): Promise<BachsListItem[]> {
+  const out: BachsListItem[] = [];
+  for (let offset = 0; offset < max; offset += 100) {
+    const json = await bachsFetch<unknown>(`${path}?limit=100&offset=${offset}`);
+    const items = listItems(json);
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out.slice(0, max);
+}
