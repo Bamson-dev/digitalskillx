@@ -1,0 +1,13 @@
+import assert from "node:assert";import fs from "node:fs";
+const page=fs.readFileSync("components/sales/grand-slam-page.tsx","utf8");
+const data=fs.readFileSync("lib/sales-template-data.ts","utf8");
+assert.ok(!page.includes("You own this. Go to your dashboard"));
+assert.ok(page.includes("You already own this. Open it in your dashboard"));
+assert.ok(page.includes("Admin preview: buyers see this page."));
+assert.ok(page.includes("YES! GET MY 40% STUDENT DISCOUNT NOW →"));
+assert.ok(page.includes("YES! GIVE ME INSTANT ACCESS NOW →"));
+assert.ok(page.includes("YES! GET THE PROFIT KIT FOR ₦4,999 NOW →"));
+assert.ok(page.includes("GET IT NOW →"));
+assert.ok(data.includes('key:"vault"')&&data.includes("proof:false,testimonials:false,key:\"vault\""));
+assert.ok(data.includes('key:"profit_kit"'));
+console.log("sales own/buy/proof PASS");
