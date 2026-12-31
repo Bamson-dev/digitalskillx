@@ -27,6 +27,7 @@ import { logFallback } from "@/lib/funnel/fallback";
 import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { GrandSlamPage } from "@/components/sales/grand-slam-page";
 import { salesData } from "@/lib/sales-template-data";
+import { grandSlamPrice } from "@/lib/real-prices";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -183,8 +184,10 @@ async function ProductOrImportedPageInner({
     loadGuarantee(product),
   ]);
   const owned = ownedKeys.has(productKey(product));
-  const quote = quotePrice(product, { isStudent: student });
-  const copy = buildProductPageCopy({ product, quote, isStudent: student, guarantee });
+  const baseQuote = quotePrice(product, { isStudent: student });
+  const copy = buildProductPageCopy({ product, quote: baseQuote, isStudent: student, guarantee });
+  const canonical = grandSlamPrice(copy.offer.key, student);
+  const quote = canonical ? { ...baseQuote, ...canonical } : baseQuote;
   const surface = ["store", "lesson", "completion", "email"].includes(
     searchParams.surface ?? "",
   )
@@ -202,7 +205,7 @@ async function ProductOrImportedPageInner({
     target: { type: product.type, id: product.id, title: product.title },
   });
 
-  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
+  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title, student)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
 }
 
 function escapeHtml(value: string): string {
