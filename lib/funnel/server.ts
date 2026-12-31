@@ -783,7 +783,7 @@ export async function chargeOneClick(args: {
     currency: "NGN",
     reference,
     status: "pending",
-    provider: usd ? "bachs" : "paystack",
+    provider: "paystack",
     provider_data: meta,
     paystack_data: meta,
   });

@@ -161,6 +161,11 @@ async function runSlot(slot) {
         );
       }
       if (plan.nightlyDate) nightlyDoneFor = plan.nightlyDate;
+      try {
+        const br = await fetch("http://127.0.0.1:" + PORT + "/api/cron/bachs-backfill?window=" + plan.window, { headers: { Authorization: "Bearer " + CRON_SECRET }, cache: "no-store", signal: AbortSignal.timeout(120_000) });
+        const bp = await br.json().catch(() => null);
+        log("bachs cycle; window=" + plan.window + ", scanned=" + Number(bp?.scanned ?? 0) + ", fulfilled=" + Number(bp?.fulfilled ?? 0) + ", failed=" + Number(bp?.failed ?? 0) + ", refunds=" + Number(bp?.refunds ?? 0) + (bp?.errors?.length ? ", errors=" + bp.errors.join(";") : ""));
+      } catch (e) { log("bachs cycle failed: " + (e instanceof Error ? e.message : "unknown")); }
       const silence = payload.webhookSilence ?? {};
       log((plan.hourly?"hourly paid-but-no-access check; ":"")+
         "cycle completed; window=" + plan.window +
@@ -436,7 +441,7 @@ async function main() {
     return;
   }
 
-  log("active; running every five minutes (48h window), nightly 02:00 Lagos (30d window)");
+  log("active; Paystack+Bachs every five minutes (48h), hourly paid-but-no-access (30d), nightly 02:00 Lagos (30d)");
   log("webhook health check active; every ten minutes, owner emailed if down");
   webhookHealthLoop().catch((error) => {
     log(

@@ -10,3 +10,4 @@ export function usdQuote(p:{publicPriceNgn:number;priceUsd?:number;fixedPriceNgn
  return Math.max(0.99,Math.round(raw-0.99)+0.99);
 }
 export function defaultCurrencyForCountry(c:string|null|undefined):"NGN"|"USD"{return !c||c.toUpperCase()==="NG"?"NGN":"USD";}
+export function formatUsd(v:number):string{return "$"+v.toFixed(2);}

@@ -35,7 +35,7 @@ export const dynamic = "force-dynamic";
 export default async function FunnelCheckoutPage({
   searchParams,
 }: {
-  searchParams: { product?: string; bundle?: string; surface?: string };
+  searchParams: { product?: string; bundle?: string; surface?: string; currency?: string };
 }) {
   await bootstrapRuntimeSecrets();
   // Staging / empty Paystack keys: checkout shows the staging message and
@@ -148,7 +148,7 @@ export default async function FunnelCheckoutPage({
             initialEmail={email}
             initialName={fullName}
             paymentsOff={paymentsOff}
-            defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
+            defaultCurrency={searchParams.currency==="USD"?"USD":searchParams.currency==="NGN"?"NGN":defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
           />
         </div>
       </Shell>
@@ -286,7 +286,7 @@ export default async function FunnelCheckoutPage({
           paymentsOff={paymentsOff}
           mainPriceUsd={usdQuote(product, student, quote.isLaunchPrice)}
           bumpPriceUsd={bump ? usdQuote(bump.product, student) : null}
-          defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
+          defaultCurrency={searchParams.currency==="USD"?"USD":searchParams.currency==="NGN"?"NGN":defaultCurrencyForCountry(headers().get("cf-ipcountry"))}
         />
       </div>
     </Shell>

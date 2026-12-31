@@ -26,6 +26,7 @@ export const ACCESS_FIX_SOURCES = {
   paystackBackfill: "paystack_backfill",
   /** Buyer landed on /payment-return and the return check granted access. */
   paymentReturn: "payment_return",
+  bachsBackfill: "bachs_backfill",
 } as const;
 
 export type AccessFixSource = (typeof ACCESS_FIX_SOURCES)[keyof typeof ACCESS_FIX_SOURCES];
@@ -74,8 +75,8 @@ export async function recordAccessAutoFix(admin: Db, fix: AutoFixRecord): Promis
   const sent = await sendEmail({
     to: OWNER_ALERT_EMAIL,
     subject: "Auto-fixed access: a buyer was enrolled automatically",
-    html: `<p>A successful Paystack payment had no course access. The buyer has now been enrolled and sent their access email.</p><p>Reference: ${fix.reference}<br/>Product: ${fix.productKey ?? "unknown"}<br/>Buyer: ${maskEmail(fix.buyerEmail) ?? "unknown"}<br/>Net: ${fix.source ?? ACCESS_FIX_SOURCES.paystackBackfill}</p>`,
-    text: `A successful Paystack payment had no course access. The buyer has now been enrolled and sent their access email. Reference: ${fix.reference}. Product: ${fix.productKey ?? "unknown"}. Buyer: ${maskEmail(fix.buyerEmail) ?? "unknown"}. Net: ${fix.source ?? ACCESS_FIX_SOURCES.paystackBackfill}.`,
+    html: `<p>A successful payment had no course access. The buyer has now been enrolled and sent their access email.</p><p>Reference: ${fix.reference}<br/>Product: ${fix.productKey ?? "unknown"}<br/>Buyer: ${maskEmail(fix.buyerEmail) ?? "unknown"}<br/>Net: ${fix.source ?? ACCESS_FIX_SOURCES.paystackBackfill}</p>`,
+    text: `A successful payment had no course access. The buyer has now been enrolled and sent their access email. Reference: ${fix.reference}. Product: ${fix.productKey ?? "unknown"}. Buyer: ${maskEmail(fix.buyerEmail) ?? "unknown"}. Net: ${fix.source ?? ACCESS_FIX_SOURCES.paystackBackfill}.`,
     allowInternal: true,
   }).catch(() => null);
   if (sent && "messageId" in sent) {

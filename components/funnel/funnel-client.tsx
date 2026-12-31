@@ -56,7 +56,7 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
   const [fullName, setFullName] = useState(props.initialName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currency,setCurrency]=useState<"NGN"|"USD">(()=>{try{const v=localStorage.getItem("dsx_currency");return v==="USD"||v==="NGN"?v:(props.defaultCurrency??"NGN")}catch{return props.defaultCurrency??"NGN"}});
+  const [currency,setCurrency]=useState<"NGN"|"USD">(props.defaultCurrency??"NGN");useEffect(()=>{try{const q=new URLSearchParams(location.search).get("currency");if(q==="USD"||q==="NGN"){setCurrency(q);localStorage.setItem("dsx_currency",q);return;}const v=localStorage.getItem("dsx_currency");if(v==="USD"||v==="NGN")setCurrency(v)}catch{}},[]);
   const total = props.mainPriceNgn + (includeBump && props.bump ? props.bump.priceNgn : 0);
   const totalUsd = (props.mainPriceUsd??0) + (includeBump ? (props.bumpPriceUsd??0) : 0);
 
@@ -137,7 +137,7 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
               <>
                 {" "}
                 instead of{" "}
-                <span className="line-through">{formatNgn(props.bump.publicPriceNgn)}</span>
+                <span className="line-through">{currency==="USD"&&props.bumpPriceUsd?`$${props.bumpPriceUsd.toFixed(2)}`:formatNgn(props.bump.publicPriceNgn)}</span>
               </>
             ) : null}
             . It is added to this same payment, and access is granted as soon as payment is

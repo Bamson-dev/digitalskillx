@@ -104,6 +104,18 @@ export async function handleBachsWebhook(
     return { status: 200, body: { received: true, expired: true, reason: result.reason ?? null } };
   }
 
+  if (event.type.startsWith("refund.")) {
+    // Refunds never remove access automatically; stamp for 07:00 report.
+    let tx: any = null;
+    if (event.reference) tx = (await deps.db.from("transactions").select("reference,provider_data").eq("reference", event.reference).maybeSingle()).data;
+    if (!tx && event.paymentId) tx = (await deps.db.from("transactions").select("reference,provider_data").eq("provider", "bachs").eq("provider_data->>bachs_payment_id", event.paymentId).maybeSingle()).data;
+    if (tx) {
+      const pd = tx.provider_data && typeof tx.provider_data === "object" ? tx.provider_data : {};
+      await deps.db.from("transactions").update({ provider_data: { ...pd, bachs_refund: { id: event.id, amount: event.amountMinor != null ? event.amountMinor / 100 : null, currency: event.currency ?? "USD", status: event.status, event_type: event.type, at: new Date().toISOString() } } }).eq("reference", tx.reference);
+    }
+    deps.log("warn", "refund_recorded_access_kept", { reference: tx?.reference ?? event.reference, type: event.type });
+    return { status: 200, body: { received: true, refund: true, accessKept: true } };
+  }
   if (event.kind !== "success") {
     return { status: 200, body: { received: true } };
   }
