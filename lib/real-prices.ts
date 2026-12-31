@@ -40,3 +40,16 @@ export function realPriceFor(p: { id: string; title: string }): RealPrice | null
 export function isProfitKit(p: { id: string; title: string }): boolean {
   return p.id === "cfc7540d-abe2-4025-aed5-7b8df65942e0" || /profit kit/i.test(p.title);
 }
+
+export type GrandSlamPriceKey = "masterclass" | "agency" | "vault" | "profit_kit";
+const GRAND_SLAM_PRICES: Record<GrandSlamPriceKey, { publicPriceNgn: number; studentPriceNgn: number }> = {
+  masterclass: { publicPriceNgn: 14999, studentPriceNgn: 8999 },
+  agency: { publicPriceNgn: 29999, studentPriceNgn: 17999 },
+  vault: { publicPriceNgn: 9999, studentPriceNgn: 5999 },
+  profit_kit: { publicPriceNgn: 4999, studentPriceNgn: 4999 },
+};
+/** Canonical Grand Slam display prices; never a DB, worth or proof figure. */
+export function grandSlamPrice(key: string, isStudent: boolean): { publicPriceNgn: number; priceNgn: number } | null {
+  const p = GRAND_SLAM_PRICES[key as GrandSlamPriceKey];
+  return p ? { publicPriceNgn: p.publicPriceNgn, priceNgn: isStudent ? p.studentPriceNgn : p.publicPriceNgn } : null;
+}

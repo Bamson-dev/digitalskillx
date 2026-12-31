@@ -28,3 +28,14 @@ assert.ok(!card.includes("26999") && !card.includes("45000"));
 const mig = await readFile(new URL("../../db/migrations/0076_real_prices_clean_titles.sql", import.meta.url), "utf8");
 for (const s of ["price_ngn = 4999","title_cleanup_log","9 Bonuses to Multiply Your Sales","Introduction to the AI Ads Masterclass"]) assert.ok(mig.includes(s), s);
 console.log("real prices ok");
+
+assert.deepEqual(real.grandSlamPrice("masterclass", false), {publicPriceNgn:14999, priceNgn:14999});
+assert.deepEqual(real.grandSlamPrice("masterclass", true), {publicPriceNgn:14999, priceNgn:8999});
+assert.deepEqual(real.grandSlamPrice("agency", false), {publicPriceNgn:29999, priceNgn:29999});
+assert.deepEqual(real.grandSlamPrice("agency", true), {publicPriceNgn:29999, priceNgn:17999});
+assert.deepEqual(real.grandSlamPrice("vault", false), {publicPriceNgn:9999, priceNgn:9999});
+assert.deepEqual(real.grandSlamPrice("vault", true), {publicPriceNgn:9999, priceNgn:5999});
+assert.deepEqual(real.grandSlamPrice("profit_kit", false), {publicPriceNgn:4999, priceNgn:4999});
+assert.deepEqual(real.grandSlamPrice("profit_kit", true), {publicPriceNgn:4999, priceNgn:4999});
+const salesDataSrc = await readFile(new URL("../../lib/sales-template-data.ts", import.meta.url), "utf8");
+assert.ok(!salesDataSrc.includes("22,000") && !salesDataSrc.includes("22000"));
