@@ -185,7 +185,12 @@ async function ProductOrImportedPageInner({
     isPaidStudent(admin, studentId, catalog),
     loadGuarantee(product),
   ]);
-  const owned = ownedKeys.has(productKey(product));
+  let isAdmin = false;
+  if (user && !imp) {
+    const { data: profile } = await admin.from("profiles").select("role,is_suspended").eq("id", user.id).maybeSingle();
+    isAdmin = profile?.role === "admin" && !profile?.is_suspended;
+  }
+  const owned = !isAdmin && ownedKeys.has(productKey(product));
   const baseQuote = quotePrice(product, { isStudent: student });
   const copy = buildProductPageCopy({ product, quote: baseQuote, isStudent: student, guarantee });
   const canonical = grandSlamPrice(copy.offer.key, student);
@@ -207,7 +212,7 @@ async function ProductOrImportedPageInner({
     target: { type: product.type, id: product.id, title: product.title },
   });
 
-  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title, student)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} priceUsd={usdQuote({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd,fixedPriceNgn:product.fixedPriceNgn},student,quote.isLaunchPrice)} publicPriceUsd={usdPublicPrice({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd})} defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} /></>);
+  return (<>{pixelId ? <MetaPixelView pixelId={pixelId} contentId={product.id} contentName={product.title} valueNgn={quote.priceNgn} /> : null}<GrandSlamPage data={salesData(copy.offer, product.title, student)} price={quote.priceNgn} publicPrice={quote.publicPriceNgn} priceUsd={usdQuote({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd,fixedPriceNgn:product.fixedPriceNgn},student,quote.isLaunchPrice)} publicPriceUsd={usdPublicPrice({publicPriceNgn:quote.publicPriceNgn,priceUsd:product.priceUsd})} defaultCurrency={defaultCurrencyForCountry(headers().get("cf-ipcountry"))} isStudent={student} owned={owned} checkoutHref={checkoutHref} title={product.title} isAdmin={isAdmin} openHref={product.type==="course"?`/courses/${product.id}`:"/dashboard"} imageUrl={product.imageUrl} /></>);
 }
 
 function escapeHtml(value: string): string {
