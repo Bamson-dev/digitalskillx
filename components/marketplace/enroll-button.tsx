@@ -1,5 +1,6 @@
 "use client";
 
+import { usdPublicPrice } from "@/lib/usd-pricing";
 import { EmailTypoSuggestion } from "@/components/ui/email-typo-suggestion";
 
 import { useEffect, useState } from "react";
@@ -483,7 +484,7 @@ export function EnrollButton({
       ) : null}
       {!isFree && !isEnrolled && currency === "USD" ? (
         <p className="mb-2 text-xs text-neutral-500 sm:text-sm">
-          Pay {formatUsd(priceUsd)} in USD — secure dollar card payment via Bachs.
+          Pay {formatUsd(usdPublicPrice({publicPriceNgn:priceNgn,priceUsd}) ?? priceUsd)} in USD — secure dollar card payment via Bachs.
         </p>
       ) : null}
       <button

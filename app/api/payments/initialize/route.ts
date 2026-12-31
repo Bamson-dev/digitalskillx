@@ -1,3 +1,4 @@
+import { usdPublicPrice } from "@/lib/usd-pricing";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClientAsync } from "@/lib/supabase/admin";
@@ -220,7 +221,7 @@ export async function POST(request: NextRequest) {
       gatewayRoute = resolveGatewayRoute({
         provider: body.provider,
         currency: requestedCurrency,
-        priceUsd: course.price_usd,
+        priceUsd: usdPublicPrice({publicPriceNgn:course.price_ngn,priceUsd:course.price_usd}) ?? 0,
         bachsConfigured: needsBachs ? await bachsConfigured() : false,
       });
       if (!gatewayRoute.ok) {
