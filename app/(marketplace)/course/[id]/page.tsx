@@ -23,6 +23,7 @@ import { SalesPageView } from "@/components/marketplace/sales-page-view";
 import { CourseComingSoonView } from "@/components/course/course-coming-soon-view";
 import { PaymentReturnHandler } from "@/components/marketplace/payment-return-handler";
 import { CourseViewTracker } from "@/components/marketplace/course-view-tracker";
+import { courseCoverAlt } from "@/lib/course-cover-alt";
 import { getPublishedSalesPageForCourse } from "@/lib/sales-pages/service";
 import { salesPageImportEnabled } from "@/lib/sales-pages/feature-flag";
 
@@ -74,7 +75,7 @@ export async function generateMetadata({
             description: seo.ogDescription || description,
             url: seo.canonicalUrl || url,
             siteName: "DigitalSkillX",
-            images: image ? [{ url: image, alt: title }] : undefined,
+            images: image ? [{ url: image, alt: courseCoverAlt(course.title, title) }] : undefined,
           },
           twitter: {
             card: "summary_large_image",
@@ -98,7 +99,7 @@ export async function generateMetadata({
       description,
       url,
       siteName: "DigitalSkillX",
-      images: image ? [{ url: image, alt: title }] : undefined,
+      images: image ? [{ url: image, alt: courseCoverAlt(course.title, title) }] : undefined,
     },
     twitter: {
       card: "summary_large_image",

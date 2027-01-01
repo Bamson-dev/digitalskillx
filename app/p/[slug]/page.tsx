@@ -28,6 +28,7 @@ import { PlainProductList } from "@/components/funnel/plain-product-list";
 import { GrandSlamPage } from "@/components/sales/grand-slam-page";
 import { salesData } from "@/lib/sales-template-data";
 import { grandSlamPrice } from "@/lib/real-prices";
+import { courseCoverAlt } from "@/lib/course-cover-alt";
 import { headers } from "next/headers";
 import { usdQuote, usdPublicPrice, defaultCurrencyForCountry } from "@/lib/usd-pricing";
 
@@ -140,7 +141,7 @@ export async function generateMetadata({
       description,
       url: canonical,
       siteName: "DigitalSkillX",
-      images: product.imageUrl ? [{ url: product.imageUrl, alt: product.title }] : undefined,
+      images: product.imageUrl ? [{ url: product.imageUrl, alt: courseCoverAlt(product.title) }] : undefined,
     },
   };
 }
