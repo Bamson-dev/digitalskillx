@@ -18,6 +18,13 @@ for (const [pub, student] of cases) {
   assert.equal(quotePrice({ publicPriceNgn: pub, launchedAt: null }, { isStudent: false }).priceNgn, pub);
 }
 assert.equal(real.realPriceFor({ id: "x", title: "AI Ad Agency Program" }).publicPriceNgn, 29999);
+// Simple Ads That Bring Buyers: ₦5,000 fixed, no student/launch discount (owner brief 2027-01-01)
+const simpleAds = real.realPriceFor({ id: "x", title: "Simple Ads That Bring Buyers" });
+assert.deepEqual(simpleAds, { publicPriceNgn: 5000, fixedPriceNgn: 5000 });
+for (const isStudent of [true, false]) {
+  const q = quotePrice({ publicPriceNgn: simpleAds.publicPriceNgn, launchedAt: new Date().toISOString(), fixedPriceNgn: simpleAds.fixedPriceNgn }, { isStudent });
+  assert.equal(q.priceNgn, 5000); assert.equal(q.publicPriceNgn, 5000); assert.equal(q.discountPct, 0);
+}
 assert.equal(bundlePriceForProducts([{publicPriceNgn:4999,fixedPriceNgn:4999},{publicPriceNgn:9999}]), 4999 + 4999);
 assert.equal(lessonTopicTag("Ad costs and targeting"), "tools");
 assert.equal(lessonTopicTag("Landing page that sells"), "done_for_you");

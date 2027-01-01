@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { suggestEmailFix } from "@/lib/email-typo";
 
-type Course = { id: string; title: string };
+type Course = { id: string; title: string; visibility?: string };
 type Grant = { id: string; email: string; course_titles: string[]; created_at: string };
 
 export function PrivateEnrollClient({ token, courses, recent: initialRecent }: { token: string; courses: Course[]; recent: Grant[] }) {
@@ -37,7 +37,7 @@ export function PrivateEnrollClient({ token, courses, recent: initialRecent }: {
     <label className="mt-5 block text-lg font-semibold">Student name<input className="mt-2 w-full rounded-lg border p-4 text-lg" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" /></label>
     <fieldset className="mt-6"><legend className="text-lg font-semibold">Choose course(s)</legend>
       {courses.map((c) => (<label key={c.id} className="mt-3 flex items-center gap-3 rounded-lg border p-4 text-lg">
-        <input className="h-6 w-6" type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, c.id] : selected.filter((x) => x !== c.id))} />{c.title}</label>))}
+        <input className="h-6 w-6" type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, c.id] : selected.filter((x) => x !== c.id))} />{c.title}{c.visibility === "draft" ? " (Draft)" : ""}</label>))}
     </fieldset>
     {error && <p className="mt-4 text-lg font-semibold text-red-700" role="alert">{error}</p>}
     <button disabled={busy || !email || !name.trim() || !selected.length} className="mt-6 w-full rounded-lg bg-red-700 px-6 py-4 text-lg font-bold text-white disabled:opacity-50" onClick={submit}>{busy ? "Giving access…" : "Give access and send email"}</button>

@@ -34,6 +34,8 @@ export function realPriceFor(p: { id: string; title: string }): RealPrice | null
   if (/done[-\s]?for[-\s]?you.*vault|sales vault/.test(t)) return { publicPriceNgn: 9999 };
   if (/ai ad agency|agency program/.test(t)) return { publicPriceNgn: 29999 };
   if (/ai ads automation masterclass/.test(t)) return { publicPriceNgn: 14999 };
+  // Owner brief 2027-01-01: Simple Ads That Bring Buyers is ₦5,000 with no student discount.
+  if (t === "simple ads that bring buyers") return { publicPriceNgn: 5000, fixedPriceNgn: 5000 };
   return null;
 }
 
