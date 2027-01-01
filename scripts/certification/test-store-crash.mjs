@@ -8,6 +8,17 @@ assert(img.includes("safeCourseImageSrc"), "image host guard");
 assert(img.includes('url.hostname.endsWith(".supabase.co")'), "supabase hosts allowed");
 assert(!img.includes("src={src!}"), "raw src never passed to Image");
 
+// Uploaded covers live under /api/storage/... and the production Next
+// image optimizer 400s on them, which dropped every uploaded cover to
+// the plain placeholder panel. Storage covers must bypass the optimizer
+// (like the admin preview and course hero already do).
+assert(img.includes("shouldBypassCourseImageOptimizer"), "storage cover optimizer bypass exists");
+assert(img.includes('pathname.startsWith("/api/storage/")'), "bypass scoped to own storage route");
+assert(img.includes("unoptimized={bypassOptimizer}"), "bypass applied to Image");
+assert(img.includes("setFailed(false)"), "failed state resets when cover src changes");
+// Free-form frames must show the full cover, not crop it.
+assert(img.includes('aspect === "none" ? "contain" : "cover"'), "full cover visible in free-form frames");
+
 // Store: load guarded, per-product render prep guarded, friendly fallback
 const store = read("app/(student)/store/page.tsx");
 assert(store.includes('safeSection("store", "store"'), "store load guarded");

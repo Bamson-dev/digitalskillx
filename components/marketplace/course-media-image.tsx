@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CourseThumbnailPlaceholder } from "@/components/marketplace/course-thumbnail-placeholder";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +33,26 @@ export function safeCourseImageSrc(src: string | null | undefined): string | nul
     return null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Covers uploaded in admin are served by this app itself under
+ * /api/storage/<bucket>/... (lib/db/storage.ts getPublicUrl). The Next
+ * image optimizer returns 400 for those URLs in production, so the
+ * <Image> errored and every uploaded cover fell back to the plain
+ * placeholder panel, while surfaces that bypass the optimizer (admin
+ * preview, course hero <img>) showed the real cover. Serve storage
+ * covers directly, exactly like those surfaces already do.
+ */
+export function shouldBypassCourseImageOptimizer(src: string | null | undefined): boolean {
+  const value = String(src ?? "").trim();
+  if (!value) return false;
+  if (value.startsWith("/api/storage/")) return true;
+  try {
+    return new URL(value).pathname.startsWith("/api/storage/");
+  } catch {
+    return false;
   }
 }
 
@@ -76,7 +96,16 @@ export function CourseMediaImage({
 }) {
   const [failed, setFailed] = useState(false);
   const safeSrc = safeCourseImageSrc(src);
+  useEffect(() => {
+    setFailed(false);
+  }, [safeSrc]);
   const showImage = Boolean(safeSrc) && !failed;
+  const bypassOptimizer = unoptimized ?? shouldBypassCourseImageOptimizer(safeSrc);
+  // Fixed 16:9 frames match the authored cover ratio, so object-cover
+  // shows the full image. Free-form frames (student course page hero,
+  // compact rows) can be taller than 16:9; object-contain there keeps
+  // the whole cover visible instead of cropping its edges/text.
+  const fitClass = aspect === "none" ? "object-contain" : "object-cover";
   const label = String(title ?? "").trim() || String(alt ?? "").trim() || "Course";
 
   return (
@@ -95,9 +124,9 @@ export function CourseMediaImage({
           fill
           priority={priority}
           sizes={sizes}
-          unoptimized={unoptimized}
-          className="absolute inset-0 h-full w-full object-cover object-center"
-          style={{ objectFit: "cover", objectPosition: "center" }}
+          unoptimized={bypassOptimizer}
+          className={cn("absolute inset-0 h-full w-full object-center", fitClass)}
+          style={{ objectFit: aspect === "none" ? "contain" : "cover", objectPosition: "center" }}
           onError={() => setFailed(true)}
         />
       ) : (
