@@ -23,3 +23,5 @@ assert(
   "Dockerfile copies check-all-student-dashboards.mjs",
 );
 console.log("store crash tests passed");
+
+// CI probe 2027-01-01: comment only, do not merge.
