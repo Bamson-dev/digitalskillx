@@ -46,7 +46,9 @@ export async function listPaidCourses() {
   // Canonical published flag is visibility (admin/courses, payments, sitemap).
   // The legacy is_published column is not kept in sync for every course
   // (e.g. AI Ad Agency Program), so filtering on it hid published paid courses.
-  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd,visibility").eq("visibility", "published").order("title");
+  // Draft paid courses are included so a hidden course can be granted through
+  // this secret link before launch; draft stays hidden everywhere public.
+  const { data, error } = await admin.from("courses").select("id,title,price_ngn,price_usd,visibility").in("visibility", ["published", "draft"]).order("title");
   if (error) throw new Error(error.message);
   return (data ?? []).filter((c: any) => Number(c.price_ngn) > 0 || Number(c.price_usd) > 0);
 }
@@ -65,7 +67,7 @@ export async function grantAccess(input: { email: string; name?: string; courseI
   const hourAgo = new Date(Date.now() - 3600_000).toISOString();
   const { count } = await admin.from("private_enroll_log").select("id", { count: "exact", head: true }).eq("action", "grant").gte("created_at", hourAgo);
   if ((count ?? 0) >= 60) throw new Error("Rate limit reached: 60 grants an hour. Try again later.");
-  // Live from the database on every grant: every published paid course.
+  // Live from the database on every grant: every published or draft paid course.
   const courses = await listPaidCourses();
   const chosen = courses.filter((c: any) => input.courseIds.includes(c.id));
   if (!chosen.length) throw new Error("Choose at least one course.");

@@ -19,8 +19,10 @@ assert.match(lib,/Student name is required/);
 const page = readFileSync("app/enroll/[token]/page.tsx","utf8");
 assert.match(page,/index: false/); assert.match(page,/notFound\(\)/);
 assert.match(page,/force-dynamic/); // course list live from DB every open
-// Published = visibility (legacy is_published hid AI Ad Agency Program)
-assert.match(lib,/\.eq\("visibility", "published"\)/); assert.doesNotMatch(lib,/\.eq\("is_published"/);
+// Published/draft = visibility (legacy is_published hid AI Ad Agency Program).
+// Draft paid courses appear only in this secret-link list so a hidden course
+// can be granted before launch; draft stays hidden everywhere public.
+assert.match(lib,/\.in\("visibility", \["published", "draft"\]\)/); assert.doesNotMatch(lib,/\.eq\("is_published"/);
 // Already-enrolled repeat: no duplicate Recent grant log
 assert.match(lib,/if \(!newlyTitles\.length\)/);
 assert.match(lib,/log: null, emailSent: false/);
@@ -31,4 +33,5 @@ assert.match(client,/Access undone for/);
 assert.match(client,/onUndo\?\.\(\)/);
 assert.match(client,/!name\.trim\(\)/); // name required before submit
 assert.match(client,/suggestEmailFix/); // typo check kept
+assert.match(client,/\(Draft\)/); // draft courses labelled in the private list
 console.log("PASS private enroll");

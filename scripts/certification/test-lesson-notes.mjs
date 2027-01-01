@@ -173,6 +173,9 @@ await test("admin label renamed, save field unchanged", async () => {
   assert.match(editor, /Text content \(shows below the video for students\)/);
   assert.doesNotMatch(editor, /Text content \(for text lessons\)/);
   assert.match(editor, /name="content_text"/);
+  // Lesson description is editable in admin (shows under the lesson title).
+  assert.match(editor, /Description \(shows under the lesson title\)/);
+  assert.match(editor, /name="description"/);
 });
 
 console.log(`\n${passed} passed`);

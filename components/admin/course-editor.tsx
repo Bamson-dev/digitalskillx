@@ -674,6 +674,10 @@ function LessonRow({
             <Label>Title</Label>
             <Input name="title" defaultValue={lesson.title} />
           </div>
+          <div className="sm:col-span-2">
+            <Label>Description (shows under the lesson title)</Label>
+            <Textarea name="description" rows={2} defaultValue={lesson.description ?? ""} />
+          </div>
           <div>
             <Label>Type</Label>
             <Select name="lesson_type" defaultValue={lesson.lesson_type}>
