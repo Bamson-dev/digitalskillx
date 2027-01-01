@@ -27,7 +27,7 @@ import { getPublishedSalesPageForCourse } from "@/lib/sales-pages/service";
 import { salesPageImportEnabled } from "@/lib/sales-pages/feature-flag";
 
 const courseSelect =
-  "id, title, description, short_description, thumbnail_url, price_ngn, price_usd, learning_outcomes, instructor_name, instructor_bio, promo_video_url, is_coming_soon, certificate_enabled, category:course_categories(name), modules(id, title, position, lessons(id, title, position, lesson_type, duration_seconds))";
+  "id, visibility, title, description, short_description, thumbnail_url, price_ngn, price_usd, learning_outcomes, instructor_name, instructor_bio, promo_video_url, is_coming_soon, certificate_enabled, category:course_categories(name), modules(id, title, position, lessons(id, title, position, lesson_type, duration_seconds))";
 
 export async function generateMetadata({
   params,
@@ -40,7 +40,7 @@ export async function generateMetadata({
     description: string | null;
     thumbnail_url: string | null;
   }>(params.id, "title, short_description, description, thumbnail_url");
-  if (!course) return { title: "Course" };
+  if (!course) return { title: "Course", robots: { index: false, follow: false } };
 
   const url = `${siteUrl()}/course/${params.id}`;
   let title = course.title;
@@ -142,7 +142,9 @@ export default async function CourseLandingPage({
     course = await fetchPublishedCourseById<LandingCourse>(params.id, courseSelect);
   }
 
-  if (!course) notFound();
+  // Public page: draft/archived courses 404 for everyone except an admin
+  // previewing their own course. Enrolled students use /courses/[id].
+  if (!course || (!isAdmin && course.visibility !== "published")) notFound();
 
   const paymentRef = searchParams.ref?.trim() ?? "";
   const paidPurchaseComplete =
