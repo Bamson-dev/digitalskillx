@@ -19,6 +19,7 @@ export type CatalogCourse = {
 };
 
 export type LandingCourse = CatalogCourse & {
+  visibility?: string;
   learning_outcomes: string[] | null;
   instructor_bio: string | null;
   promo_video_url: string | null;
@@ -102,7 +103,15 @@ export async function fetchPublishedCourses<T extends { title?: string | null } 
   return options?.includeHiddenDevCourses ? rows : filterStorefrontCourses(rows);
 }
 
-/** Single published course for landing pages / metadata. */
+function withVisibility(select: string): string {
+  return /(^|[,\s])visibility\b/.test(select) ? select : `${select}, visibility`;
+}
+
+function isPublishedRow(row: { visibility?: string | null }): boolean {
+  return row.visibility === "published";
+}
+
+/** Single published course for landing pages / metadata. Draft/archived => null. */
 export async function fetchPublishedCourseById<T = LandingCourse>(
   id: string,
   select: string,
@@ -110,14 +119,14 @@ export async function fetchPublishedCourseById<T = LandingCourse>(
   const admin = await catalogClient();
   const { data, error } = await admin
     .from("courses")
-    .select(select)
+    .select(withVisibility(select))
     .eq("id", id)
     .eq("visibility", "published")
     .maybeSingle();
 
   if (error && isMissingColumnError(error.message) && select.includes("is_coming_soon")) {
     console.error("[fetchPublishedCourseById] schema drift; retrying without is_coming_soon", error.message);
-    const fallbackSelect = select.replace(/,?\s*is_coming_soon\b/g, "").replace(/is_coming_soon,?\s*/g, "");
+    const fallbackSelect = withVisibility(select).replace(/,?\s*is_coming_soon\b/g, "").replace(/is_coming_soon,?\s*/g, "");
     const fallback = await admin
       .from("courses")
       .select(fallbackSelect)
@@ -129,7 +138,8 @@ export async function fetchPublishedCourseById<T = LandingCourse>(
     const fallbackRow = {
       ...(fallback.data as object),
       is_coming_soon: false,
-    } as unknown as T & { title?: string | null };
+    } as unknown as T & { title?: string | null; visibility?: string | null };
+    if (!isPublishedRow(fallbackRow)) return null;
     if (isStorefrontHiddenTitle(fallbackRow.title)) return null;
     return fallbackRow as T;
   }
@@ -137,7 +147,10 @@ export async function fetchPublishedCourseById<T = LandingCourse>(
   if (error) throw new Error(error.message);
   if (!data) return null;
 
-  const row = data as unknown as T & { title?: string | null };
+  const row = data as unknown as T & { title?: string | null; visibility?: string | null };
+  // Defense in depth: never hand a draft/archived course to a public caller,
+  // even if the query filter above is ever changed by mistake.
+  if (!isPublishedRow(row)) return null;
   if (isStorefrontHiddenTitle(row.title)) return null;
 
   return row as T;
