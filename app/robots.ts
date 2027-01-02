@@ -21,7 +21,7 @@ export default function robots(): MetadataRoute.Robots {
           "/support",
           "/sitemap.xml",
         ],
-        disallow: ["/admin/", "/dashboard", "/courses/", "/lessons/", "/api/", "/login", "/register", "/enroll/"],
+        disallow: ["/admin/", "/dashboard", "/courses/", "/lessons/", "/api/", "/login", "/register", "/enroll/", "/get-access"],
       },
     ],
     sitemap: `${base}/sitemap.xml`,

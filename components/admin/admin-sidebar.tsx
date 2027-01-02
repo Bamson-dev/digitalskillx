@@ -8,6 +8,7 @@ import {
   Users,
   BookOpen,
   Link2,
+  KeyRound,
   BarChart3,
   Settings,
   ClipboardList,
@@ -48,6 +49,7 @@ const primaryNav: NavItem[] = [
   { href: "/admin/courses", label: "Courses", icon: BookOpen },
   { href: "/admin/students", label: "Customers", icon: Users },
   { href: "/admin/enrollment-links", label: "Enrollment Links", icon: Link2 },
+  { href: "/admin/access-requests", label: "Access requests", icon: KeyRound },
 ];
 
 const teachingNav: NavItem[] = [
