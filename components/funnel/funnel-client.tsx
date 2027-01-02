@@ -38,7 +38,15 @@ type CheckoutProps = {
   surface: string;
   mainTitle: string;
   mainPriceNgn: number;
-  bump: { title: string; priceNgn: number; publicPriceNgn: number } | null;
+  bump: {
+    title: string;
+    priceNgn: number;
+    publicPriceNgn: number;
+    imageUrl?: string | null;
+    pitch?: string | null;
+    bullets?: string[];
+    worthNgn?: number | null;
+  } | null;
   needsDetails: boolean;
   initialEmail: string;
   initialName: string;
@@ -48,6 +56,80 @@ type CheckoutProps = {
   bumpPriceUsd?: number|null;
   defaultCurrency?: "NGN"|"USD";
 };
+
+/** The order bump: one tick adds a second product to the same payment. */
+function OrderBump({
+  bump,
+  checked,
+  onChange,
+  priceText,
+  usd,
+}: {
+  bump: NonNullable<CheckoutProps["bump"]>;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  priceText: string;
+  usd: boolean;
+}) {
+  const anchor =
+    !usd && bump.publicPriceNgn > bump.priceNgn
+      ? `instead of ${formatNgn(bump.publicPriceNgn)}`
+      : !usd && bump.worthNgn && bump.worthNgn > bump.priceNgn
+        ? `worth ${formatNgn(bump.worthNgn)}`
+        : null;
+  return (
+    <div
+      className={`overflow-hidden rounded-xl border-[3px] border-dashed ${checked ? "border-[#14a44d]" : "border-[#d0021b]"} bg-[#fffbe6]`}
+    >
+      <label className="flex cursor-pointer items-center gap-3 bg-[#ffeb3b] px-4 py-3">
+        <span aria-hidden className="animate-pulse text-xl font-black text-[#d0021b]">→</span>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="h-6 w-6 shrink-0 accent-[#14a44d]"
+        />
+        <span className="text-[15px] font-extrabold uppercase leading-snug text-neutral-900">
+          Yes! Add {bump.title} to my order
+        </span>
+      </label>
+      <div className="flex gap-3 p-4">
+        {bump.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={bump.imageUrl}
+            alt={bump.title}
+            width={160}
+            height={90}
+            className="h-auto w-28 shrink-0 self-start rounded-md object-cover shadow sm:w-36"
+          />
+        ) : null}
+        <div className="min-w-0 text-sm leading-6 text-neutral-800">
+          <p>
+            <span className="font-bold text-[#d0021b]">Add-on offer: </span>
+            {bump.pitch ? <span className="font-semibold">{bump.pitch} </span> : null}
+            Tick the box to add it to this payment for just{" "}
+            <span className="font-extrabold text-[#d0021b]">{priceText}</span>
+            {anchor ? <span className="text-neutral-500"> ({anchor})</span> : null}.
+          </p>
+          {bump.bullets && bump.bullets.length ? (
+            <ul className="mt-2 space-y-1">
+              {bump.bullets.slice(0, 3).map((b) => (
+                <li key={b} className="flex gap-2">
+                  <span className="font-black text-[#14a44d]">✓</span>
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className="mt-2 text-xs text-neutral-500">
+            It opens in your DigitalSkillX dashboard together with your order.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** Checkout with the order bump tick box directly above the pay button. */
 export function FunnelCheckoutForm(props: CheckoutProps) {
@@ -123,28 +205,32 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
       ) : null}
 
       {props.bump ? (
-        <label className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-dashed border-[#C00000]/50 bg-red-50 p-4">
-          <input
-            type="checkbox"
-            checked={includeBump}
-            onChange={(e) => setIncludeBump(e.target.checked)}
-            className="mt-1 h-5 w-5 shrink-0 accent-[#C00000]"
-          />
-          <span className="text-sm text-neutral-800">
-            <span className="font-bold">Yes, add {props.bump.title} to my order</span> for{" "}
-            <span className="font-bold text-[#C00000]">{currency==="USD"&&props.bumpPriceUsd?`$${props.bumpPriceUsd.toFixed(2)}`:formatNgn(props.bump.priceNgn)}</span>
-            {props.bump.publicPriceNgn > props.bump.priceNgn ? (
-              <>
-                {" "}
-                instead of{" "}
-                <span className="line-through">{currency==="USD"&&props.bumpPriceUsd?`$${props.bumpPriceUsd.toFixed(2)}`:formatNgn(props.bump.publicPriceNgn)}</span>
-              </>
-            ) : null}
-            . It is added to this same payment, and access is granted as soon as payment is
-            confirmed.
-          </span>
-        </label>
+        <OrderBump
+          bump={props.bump}
+          checked={includeBump}
+          onChange={setIncludeBump}
+          priceText={currency === "USD" && props.bumpPriceUsd ? `$${props.bumpPriceUsd.toFixed(2)}` : formatNgn(props.bump.priceNgn)}
+          usd={currency === "USD" && Boolean(props.bumpPriceUsd)}
+        />
       ) : null}
+
+      <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-800">
+        <p className="mb-2 font-bold text-neutral-900">Your order</p>
+        <div className="flex justify-between gap-3">
+          <span>{props.mainTitle}</span>
+          <span className="font-semibold">{currency === "USD" && props.mainPriceUsd ? `$${props.mainPriceUsd.toFixed(2)}` : formatNgn(props.mainPriceNgn)}</span>
+        </div>
+        {includeBump && props.bump ? (
+          <div className="mt-1 flex justify-between gap-3">
+            <span>{props.bump.title}</span>
+            <span className="font-semibold">{currency === "USD" && props.bumpPriceUsd ? `$${props.bumpPriceUsd.toFixed(2)}` : formatNgn(props.bump.priceNgn)}</span>
+          </div>
+        ) : null}
+        <div className="mt-2 flex justify-between gap-3 border-t border-neutral-200 pt-2 text-base font-bold text-neutral-900">
+          <span>Total today</span>
+          <span>{currency === "USD" ? `$${totalUsd.toFixed(2)}` : formatNgn(total)}</span>
+        </div>
+      </div>
 
       {props.paymentsOff ? (
         <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">
@@ -160,13 +246,12 @@ export function FunnelCheckoutForm(props: CheckoutProps) {
         type="button"
         onClick={pay}
         disabled={busy || props.paymentsOff}
-        className="flex h-12 w-full items-center justify-center rounded-lg bg-[#C00000] text-base font-bold text-white hover:bg-[#a30000] disabled:opacity-60"
+        className="flex min-h-[56px] w-full items-center justify-center rounded-xl border-b-4 border-[#0e7a39] bg-[#14a44d] px-4 text-center text-base font-extrabold uppercase tracking-wide text-white hover:bg-[#129344] disabled:opacity-60"
       >
-        {busy ? "Starting secure checkout..." : currency==="USD" ? `Pay $${totalUsd.toFixed(2)} now` : `Pay ${formatNgn(total)} now`}
+        {busy ? "Starting secure checkout..." : currency==="USD" ? `Yes! Pay $${totalUsd.toFixed(2)} and get instant access →` : `Yes! Pay ${formatNgn(total)} and get instant access →`}
       </button>
       <p className="text-center text-xs text-neutral-500">
-        {currency==="USD"?"Pay with international card, mobile money or crypto. Instant access in your DigitalSkillX dashboard.":"Secure Paystack checkout. Pay by card, bank transfer or USSD. Your details are filled in"}
-        for you.
+        {currency==="USD"?"Secure checkout. Pay with international card, mobile money or crypto. Instant access in your DigitalSkillX dashboard.":"Secure Paystack checkout. Pay by card, bank transfer or USSD. Instant access in your DigitalSkillX dashboard."}
       </p>
     </div>
   );
