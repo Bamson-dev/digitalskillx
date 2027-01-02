@@ -70,3 +70,17 @@ for (const ngn of [4999,9999,14999,20000,29999,39999,49999]) {
   }
 }
 console.log("usd .99 rounding ok");
+// Exact cover alt text (owner brief 2027-01-01); other courses keep title alt.
+const coverAlt = await import("@/lib/course-cover-alt");
+assert.equal(
+  coverAlt.courseCoverAlt("Simple Ads That Bring Buyers"),
+  "Simple Ads That Bring Buyers course with 6 free bonuses",
+);
+assert.equal(
+  coverAlt.courseCoverAlt("  simple   ads that bring buyers ", "fallback"),
+  "Simple Ads That Bring Buyers course with 6 free bonuses",
+);
+assert.equal(coverAlt.courseCoverAlt("AI Ads Automation Masterclass"), "AI Ads Automation Masterclass");
+assert.equal(coverAlt.courseCoverAlt("AI Ads Profit Kit", "AI Ads Profit Kit"), "AI Ads Profit Kit");
+assert.equal(coverAlt.courseCoverAlt(null, "Course"), "Course");
+console.log("course cover alt ok");
