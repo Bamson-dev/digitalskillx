@@ -5,11 +5,15 @@ export function normalizeUsd99(v:number):number{
  return Math.max(0.99,Math.ceil(v)-0.01);
 }
 export function usdPublicPrice(p:{publicPriceNgn:number;priceUsd?:number;fixedPriceNgn?:number}):number|null{
- // Canonical table wins over legacy whole-dollar stored price_usd
- // (e.g. Masterclass stored $15 must sell at $19.99, Vault $10 at $9.99).
+ // A stored price with cents is exact (admin typed it, e.g. 4.99/7.49)
+ // and wins as-is. Legacy whole-dollar stored values keep the canonical
+ // table price (Masterclass stored $15 sells at $19.99, Vault $10 at
+ // $9.99) until migration 0079 rewrites them to exact .99 values.
+ const stored=Number(p.priceUsd??0);
+ if(stored>0&&!Number.isInteger(stored))return Math.round(stored*100)/100;
  const table=USD_TABLE[p.publicPriceNgn];
  if(table)return table;
- if(p.priceUsd&&p.priceUsd>0)return normalizeUsd99(p.priceUsd);
+ if(stored>0)return Math.round(stored*100)/100;
  return null;
 }
 export function usdQuote(p:{publicPriceNgn:number;priceUsd?:number;fixedPriceNgn?:number},isStudent:boolean,isLaunch=false):number|null{

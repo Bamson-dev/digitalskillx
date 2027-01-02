@@ -153,6 +153,9 @@ export function CourseSettingsForm({
       <CardHeader title="Course settings" description="Storefront listing, pricing, and completion rules." />
       <form action={action} className="grid gap-4 sm:grid-cols-2" encType="multipart/form-data">
         <input type="hidden" name="id" value={course.id} />
+        <div className="sm:col-span-2">
+          <AdminInlineFeedback state={state} />
+        </div>
 
         <div className="sm:col-span-2">
           <Label htmlFor="course-title">Title</Label>
@@ -207,7 +210,7 @@ export function CourseSettingsForm({
         </div>
         <div>
           <Label>Price ($ USD)</Label>
-          <Input name="price_usd" type="number" min={0} step={1} defaultValue={course.price_usd ?? 0} />
+          <Input name="price_usd" type="number" min={0} step="0.01" defaultValue={course.price_usd ?? 0} />
         </div>
         <div className="sm:col-span-2">
           <Label>Promo video URL</Label>

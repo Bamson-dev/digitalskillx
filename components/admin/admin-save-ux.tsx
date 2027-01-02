@@ -18,19 +18,18 @@ export function useFormStateSaveUx(
   const { toast } = useToast();
   const idleLabel = options.idleLabel ?? "Save Changes";
   const [label, setLabel] = useState(idleLabel);
-  const lastMessage = useRef<string | undefined>();
-  const lastError = useRef<string | undefined>();
+  const lastState = useRef<FormStateLike | undefined>();
 
   useEffect(() => {
-    if (state.message && state.message !== lastMessage.current) {
-      lastMessage.current = state.message;
+    if (state === lastState.current) return;
+    lastState.current = state;
+    if (state.message) {
       toast(state.message, "success");
       setLabel("Saved");
       const t = window.setTimeout(() => setLabel(idleLabel), 2000);
       return () => window.clearTimeout(t);
     }
-    if (state.error && state.error !== lastError.current) {
-      lastError.current = state.error;
+    if (state.error) {
       toast(state.error, "error");
       setLabel(idleLabel);
       const firstInvalid = document.querySelector<HTMLElement>(
@@ -39,7 +38,7 @@ export function useFormStateSaveUx(
       firstInvalid?.scrollIntoView({ behavior: "smooth", block: "center" });
       firstInvalid?.focus();
     }
-  }, [state.message, state.error, toast, options.successToast, idleLabel]);
+  }, [state, toast, options.successToast, idleLabel]);
 
   return { label };
 }
@@ -62,7 +61,7 @@ export function AdminSaveButton({
 export function AdminInlineFeedback({ state }: { state: FormStateLike }) {
   if (state.error) {
     return (
-      <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>
+      <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{state.error}</p>
     );
   }
   if (state.message) {

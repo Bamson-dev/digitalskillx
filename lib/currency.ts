@@ -36,8 +36,10 @@ export function getCoursePrice(course: PricedCourse, currency: CurrencyCode) {
   return currency === "NGN" ? course.price_ngn : (usdPublicPrice({publicPriceNgn:course.price_ngn,priceUsd:course.price_usd}) ?? 0);
 }
 
-export function isCourseFree(course: PricedCourse, currency: CurrencyCode) {
-  return getCoursePrice(course, currency) <= 0;
+export function isCourseFree(course: PricedCourse, _currency?: CurrencyCode) {
+  // Free only when BOTH prices are zero. A paid naira course with no
+  // dollar price yet must never show Free/Enroll Free in USD mode.
+  return Number(course.price_ngn ?? 0) <= 0 && Number(course.price_usd ?? 0) <= 0;
 }
 
 /**
