@@ -47,6 +47,7 @@ const PUBLIC_PATHS = [
   "/terms",
   "/refund-policy",
   "/browse",
+  "/get-access", // buyers ask for access after paying on Nestuge
   "/sitemap.xml",
   "/robots.txt",
 ];

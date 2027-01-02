@@ -140,6 +140,14 @@ async function runSlot(slot) {
       return;
     }
 
+    // Buyer access requests first, so a Paystack problem never holds them up.
+    try {
+      const ar = await fetch("http://127.0.0.1:" + PORT + "/api/cron/access-requests", { headers: { Authorization: "Bearer " + CRON_SECRET }, cache: "no-store", signal: AbortSignal.timeout(60_000) });
+      const ap = await ar.json().catch(() => null);
+      if (ap?.ok !== true) throw new Error("HTTP " + ar.status);
+      if (ap.released || ap.notified || ap.reminded) log("access requests; released=" + ap.released + ", notified=" + ap.notified + ", reminded=" + ap.reminded);
+    } catch (e) { log("access requests cycle failed: " + (e instanceof Error ? e.message : "unknown")); }
+
     const plan = planRun();
     activeController = new AbortController();
     const timeout = setTimeout(() => activeController?.abort(), 240_000);
