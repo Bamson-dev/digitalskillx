@@ -223,7 +223,7 @@ export default async function FunnelCheckoutPage({
         .slice(0, 3)
     : [];
   const bumpPitch = bump && bumpOffer
-    ? bumpOffer.cardHeadline ?? bumpOffer.resultLine ?? fallbackSummary(bump.product)
+    ? bumpOffer.resultLine ?? bumpOffer.cardHeadline ?? fallbackSummary(bump.product)
     : null;
   const saveNgn = quote.publicPriceNgn - quote.priceNgn;
 
