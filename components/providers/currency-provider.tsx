@@ -50,8 +50,12 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       currency,
       setCurrency,
       formatCoursePrice: (course) => {
+        if (isCourseFree(course)) return "Free";
         const amount = getCoursePrice(course, currency);
-        return amount <= 0 ? "Free" : formatPrice(amount, currency);
+        // Paid course with no price in the selected currency: show the
+        // naira price, never "Free".
+        if (amount <= 0) return formatPrice(course.price_ngn, "NGN");
+        return formatPrice(amount, currency);
       },
       coursePrice: (course) => getCoursePrice(course, currency),
       courseIsFree: (course) => isCourseFree(course, currency),

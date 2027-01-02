@@ -40,6 +40,7 @@ const nextConfig = {
       { protocol: "https", hostname: "**.supabase.co" },
       { protocol: "https", hostname: "supabase.digitalskillx.com" },
       { protocol: "https", hostname: "www.digitalskillx.com" },
+      { protocol: "https", hostname: "digitalskillx.com" },
     ],
   },
 };

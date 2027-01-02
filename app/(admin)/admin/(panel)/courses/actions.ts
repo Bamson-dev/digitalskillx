@@ -180,7 +180,7 @@ export async function updateCourseSettings(
         celebrations_enabled: formData.get("celebrations_enabled") === "on",
         required_completion_pct: Number.isFinite(required) ? required : 100,
         price_ngn: Number.isFinite(priceNgn) && priceNgn >= 0 ? Math.round(priceNgn) : 0,
-        price_usd: Number.isFinite(priceUsd) && priceUsd > 0 ? Math.max(0.99, Math.ceil(priceUsd) - 0.01) : 0,
+        price_usd: Number.isFinite(priceUsd) && priceUsd > 0 ? Math.round(priceUsd * 100) / 100 : 0,
         learning_outcomes: outcomes,
         instructor_name: String(formData.get("instructor_name") ?? "") || null,
         instructor_bio: String(formData.get("instructor_bio") ?? "") || null,

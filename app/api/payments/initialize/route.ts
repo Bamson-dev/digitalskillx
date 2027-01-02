@@ -231,7 +231,7 @@ export async function POST(request: NextRequest) {
     const activeProvider: "paystack" | "bachs" = gatewayRoute?.provider ?? "paystack";
     const chargeCurrency: CurrencyCode = gatewayRoute?.currency ?? "NGN";
 
-    if (activeProvider !== "bachs" && isCourseFree(course, "NGN")) {
+    if (activeProvider !== "bachs" && isCatalogCourseFree(course)) {
       if (canonicalStudentId) {
         const { error: enrollError } = await admin.from("enrollments").insert({
           student_id: canonicalStudentId,

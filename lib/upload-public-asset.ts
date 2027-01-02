@@ -57,5 +57,14 @@ export async function uploadPublicAsset(file: File, folder: string) {
   }
 
   const { data } = supabase.storage.from("public-assets").getPublicUrl(path);
+  // Save the relative /api/storage/... address: the Next image optimizer
+  // refuses the absolute same-site URL, and every display surface accepts
+  // the relative form.
+  try {
+    const url = new URL(data.publicUrl);
+    if (url.pathname.startsWith("/api/storage/")) return url.pathname;
+  } catch {
+    // fall through to the absolute URL
+  }
   return data.publicUrl;
 }
