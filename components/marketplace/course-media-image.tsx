@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useState } from "react";
 import { CourseThumbnailPlaceholder } from "@/components/marketplace/course-thumbnail-placeholder";
+import { courseCoverAlt } from "@/lib/course-cover-alt";
 import { cn } from "@/lib/utils";
 
 export type CourseMediaAspect = "video" | "hero" | "portrait" | "square" | "none";
@@ -107,6 +108,9 @@ export function CourseMediaImage({
   // the whole cover visible instead of cropping its edges/text.
   const fitClass = aspect === "none" ? "object-contain" : "object-cover";
   const label = String(title ?? "").trim() || String(alt ?? "").trim() || "Course";
+  // Exact owner-supplied cover alt for named courses; all other
+  // courses keep the alt their caller passed (the course title).
+  const imageAlt = courseCoverAlt(title ?? alt, alt || label);
 
   return (
     <div
@@ -120,7 +124,7 @@ export function CourseMediaImage({
       {showImage ? (
         <Image
           src={safeSrc!}
-          alt={alt || label}
+          alt={imageAlt}
           fill
           priority={priority}
           sizes={sizes}
