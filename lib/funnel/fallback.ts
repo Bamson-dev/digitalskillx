@@ -16,6 +16,9 @@ export function logFallback(page: string, error: unknown, context: Record<string
 
 function validImage(url: unknown): string | null {
   if (typeof url !== "string" || !url.trim()) return null;
+  // Admin uploads store a same-origin path such as /api/storage/public-assets/...
+  const trimmed = url.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
   try {
     const u = new URL(url.trim());
     return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
