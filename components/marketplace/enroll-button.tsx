@@ -222,7 +222,7 @@ export function EnrollButton({
   const [providersLoaded, setProvidersLoaded] = useState(false);
 
   const isFree = courseIsFree({ price_ngn: priceNgn, price_usd: priceUsd });
-  const hasUsdPrice = Number(priceUsd) > 0;
+  const hasUsdPrice = usdPublicPrice({ publicPriceNgn: priceNgn, priceUsd }) != null;
 
   useEffect(() => {
     if (isFree || isEnrolled) return;

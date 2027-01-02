@@ -23,13 +23,19 @@ export function DualPriceDisplay({
   course: PricedCourse;
   className?: string;
 }) {
-  const ngn = course.price_ngn <= 0 ? "Free" : formatNaira(course.price_ngn);
-  const usd = course.price_usd <= 0 ? "Free" : formatUsd(getCoursePrice(course,"USD"));
+  const isFree = course.price_ngn <= 0 && course.price_usd <= 0;
+  const ngn = isFree ? "Free" : formatNaira(course.price_ngn);
+  const usdAmount = getCoursePrice(course, "USD");
+  const usd = isFree ? "Free" : usdAmount > 0 ? formatUsd(usdAmount) : null;
   return (
     <span className={cn("font-bold text-neutral-900", className)}>
       {ngn}
-      <span className="mx-2 font-normal text-neutral-400">/</span>
-      {usd} USD
+      {usd ? (
+        <>
+          <span className="mx-2 font-normal text-neutral-400">/</span>
+          {usd} USD
+        </>
+      ) : null}
     </span>
   );
 }

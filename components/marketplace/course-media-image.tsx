@@ -21,6 +21,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   "img.youtube.com",
   "supabase.digitalskillx.com",
   "www.digitalskillx.com",
+  "digitalskillx.com",
 ]);
 
 export function safeCourseImageSrc(src: string | null | undefined): string | null {
